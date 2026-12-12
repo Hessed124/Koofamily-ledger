@@ -11,7 +11,7 @@
 
 export type RepayMethod = 'equal_payment' | 'equal_principal' | 'bullet';
 export type RateType = 'fixed' | 'variable' | 'mixed';
-export type BaseIndex = 'cofix_new' | 'cofix_balance' | 'cofix_new_balance' | 'cd91' | 'manual';
+export type BaseIndex = 'cofix_new' | 'cofix_balance' | 'cofix_new_balance' | 'cd91' | 'pubfund' | 'manual';
 
 export interface Loan {
   id: string;
@@ -32,6 +32,10 @@ export interface Loan {
   base_index: BaseIndex | null;
   spread: number | null;
   reset_months: number | null;
+  /** 기준금리 하한 (예: 관광기금 2.25) */
+  base_floor?: number | null;
+  /** 월급에서 먼저 공제되는 대출 (통장에서 따로 안 나감) */
+  payroll_deduction?: boolean;
   closed: boolean;
   memo: string | null;
 }
@@ -93,6 +97,7 @@ export const BASE_INDEX_LABEL: Record<BaseIndex, string> = {
   cofix_balance: 'COFIX 잔액',
   cofix_new_balance: 'COFIX 신잔액',
   cd91: 'CD 91일물',
+  pubfund: '공자기금 융자계정 변동금리 (분기 고시)',
   manual: '직접 입력',
 };
 
@@ -159,7 +164,9 @@ export function rateAt(
 
   // 이번 기간의 재산정일 (고정 구간이면 대출일)
   let resetDate = loan.start_date;
-  if (variableFrom && periodStart >= variableFrom) {
+  if (variableFrom && periodStart >= variableFrom && loan.base_index === 'pubfund') {
+    resetDate = quarterStart(periodStart) > variableFrom ? quarterStart(periodStart) : variableFrom;
+  } else if (variableFrom && periodStart >= variableFrom) {
     const step = loan.reset_months || 6;
     resetDate = variableFrom;
     for (let k = 1; ; k++) {
@@ -198,9 +205,10 @@ export function rateAt(
     // 대출 시점 기준금리 기록이 없으면 처음 금리(fixed_rate 칸)를 쓴다
     return { rate: Number(loan.fixed_rate ?? spread), source: '처음 금리 (기준금리 기록 없음)', projected: false };
   }
+  const b = applyFloor(loan, Number(base.rate));
   return {
-    rate: Math.round((Number(base.rate) + spread) * 1000) / 1000,
-    source: `${BASE_INDEX_LABEL[loan.base_index]} ${Number(base.rate).toFixed(2)}% + ${spread.toFixed(2)}%`,
+    rate: Math.round((b + spread) * 1000) / 1000,
+    source: `${BASE_INDEX_LABEL[loan.base_index]} ${b.toFixed(2)}%${b !== Number(base.rate) ? ' (하한)' : ''} ${spread >= 0 ? '+' : '−'} ${Math.abs(spread).toFixed(2)}%`,
     projected: resetDate > today,
   };
 }
@@ -283,13 +291,13 @@ export function buildSchedule(
   let nextReset: LoanSummary['nextReset'] = null;
   if (loan.rate_type !== 'fixed' && loan.base_index && loan.base_index !== 'manual') {
     const variableFrom = loan.rate_type === 'variable' ? loan.start_date : addMonths(loan.start_date, loan.fixed_months ?? 0);
-    const step = loan.reset_months || 6;
-    let d = variableFrom;
-    for (let k = 1; d <= today; k++) d = addMonths(variableFrom, k * step);
+    const step = loan.base_index === 'pubfund' ? 3 : loan.reset_months || 6;
+    let d = loan.base_index === 'pubfund' ? quarterStart(today) : variableFrom;
+    for (let k = 1; d <= today; k++) d = loan.base_index === 'pubfund' ? addMonths(quarterStart(today), 3) : addMonths(variableFrom, k * step);
     const latest = latestBase(baseRates, loan.base_index, '9999-12-31');
     const end = rows[rows.length - 1]?.date ?? today;
     if (latest && d <= end) {
-      const projected = Math.round((Number(latest.rate) + Number(loan.spread ?? 0)) * 1000) / 1000;
+      const projected = Math.round((applyFloor(loan, Number(latest.rate)) + Number(loan.spread ?? 0)) * 1000) / 1000;
       nextReset = {
         date: d,
         rate: projected,
@@ -319,4 +327,15 @@ export function buildSchedule(
 /** 이번 달(YYYY-MM)에 납부 예정인 회차들 */
 export function dueInMonth(summary: LoanSummary, month: string): ScheduleRow[] {
   return summary.rows.filter((r) => r.date.startsWith(month));
+}
+
+/** 그 날이 속한 분기의 첫날 (YYYY-MM-DD) */
+export function quarterStart(date: string): string {
+  const y = date.slice(0, 4);
+  const m = Number(date.slice(5, 7));
+  return `${y}-${String(Math.floor((m - 1) / 3) * 3 + 1).padStart(2, '0')}-01`;
+}
+
+function applyFloor(loan: Loan, base: number): number {
+  return loan.base_floor != null ? Math.max(base, Number(loan.base_floor)) : base;
 }

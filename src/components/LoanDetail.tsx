@@ -4,11 +4,12 @@ import {
   addPrepayment,
   deletePrepayment,
   deleteRateOverride,
+  addPubfundRate,
   recordRepayment,
   saveRateOverride,
   useLedger,
 } from '../data';
-import { LoanSummary, METHOD_LABEL, RATE_TYPE_LABEL, ScheduleRow, buildSchedule, ymd } from '../lib/loanSchedule';
+import { LoanSummary, METHOD_LABEL, RATE_TYPE_LABEL, ScheduleRow, addMonths, buildSchedule, quarterStart, ymd } from '../lib/loanSchedule';
 import { Loan, Transaction } from '../types';
 import { formatKRWBare, formatMan } from '../utils';
 import { Modal } from './Modal';
@@ -32,7 +33,7 @@ export function LoanDetail({
   onEdit: () => void;
   onClose: () => void;
 }) {
-  const { household, transactions, overrides, prepayments, baseRates, members, userId } = useLedger();
+  const { household, transactions, overrides, prepayments, baseRates, members, userId, reload } = useLedger();
   const [showAll, setShowAll] = useState(false);
   const [ovDate, setOvDate] = useState(ymd(new Date()));
   const [ovRate, setOvRate] = useState('');
@@ -130,7 +131,27 @@ export function LoanDetail({
     });
 
   const upcoming = s.rows.filter((r) => !r.past);
-  const due = s.rows.filter((r) => r.past && !recorded(r)).slice(-3);
+  // 급여 공제 대출은 통장에서 나가지 않으니 '상환 기록 없음'을 묻지 않는다
+  const due = loan.payroll_deduction ? [] : s.rows.filter((r) => r.past && !recorded(r)).slice(-3);
+  // 공자기금 금리: 다음 분기 금리가 아직 없으면 입력 칸을 보여준다
+  const nextQ = addMonths(quarterStart(ymd(new Date())), 3);
+  const hasNextQ = baseRates.some((r) => r.index_code === 'pubfund' && r.effective_date >= nextQ);
+  const hasThisQ = baseRates.some((r) => r.index_code === 'pubfund' && r.effective_date === quarterStart(ymd(new Date())));
+  const [qRate, setQRate] = useState('');
+  const [qMsg, setQMsg] = useState<string | null>(null);
+  const saveQ = async (e: FormEvent) => {
+    e.preventDefault();
+    const v = Number(qRate);
+    if (!v) return;
+    try {
+      await addPubfundRate(hasThisQ ? nextQ : quarterStart(ymd(new Date())), v);
+      setQRate('');
+      setQMsg('저장했어요. 금리와 상환액이 다시 계산돼요.');
+      await reload();
+    } catch (err) {
+      setQMsg(err instanceof Error ? err.message : '저장 실패');
+    }
+  };
   const list = showAll ? s.rows : [...s.rows.filter((r) => r.past).slice(-3), ...upcoming.slice(0, 12)];
   const ownerName = loan.owner_user_id ? members.find((m) => m.user_id === loan.owner_user_id)?.display_name : '공동';
 
@@ -183,6 +204,23 @@ export function LoanDetail({
           <div className="muted small" style={{ margin: 0 }}>
             {s.currentRateSource}
           </div>
+          {loan.base_index === 'pubfund' && (!hasThisQ || !hasNextQ) && (
+            <form onSubmit={saveQ} className="form-row" style={{ marginTop: 10, alignItems: 'flex-end' }}>
+              <label>
+                {hasThisQ ? `다음 분기(${nextQ.slice(0, 7)}~)` : `이번 분기(${quarterStart(ymd(new Date())).slice(0, 7)}~)`} 공자기금 금리 %
+                <input inputMode="decimal" value={qRate} onChange={(e) => setQRate(e.target.value)} placeholder="재정경제부 공지의 대출금리" />
+              </label>
+              <button className="btn" type="submit" disabled={!qRate}>
+                저장
+              </button>
+            </form>
+          )}
+          {loan.base_index === 'pubfund' && (!hasThisQ || !hasNextQ) && (
+            <p className="muted small" style={{ margin: '6px 0 0' }}>
+              분기 시작 전날쯤 재정경제부 공지 「○분기 적용 공공자금관리기금 금리 공지」 붙임2(07.1.1. 이후 사업)의 <b>대출</b> 금리를 넣어 주세요. 한 번 넣으면 이 금리를 쓰는 대출 모두에 적용돼요.
+              {qMsg && <><br />{qMsg}</>}
+            </p>
+          )}
           {s.nextReset && (
             <div className={`insight ${s.nextReset.delta > 0 ? 'warn' : s.nextReset.delta < 0 ? 'good' : 'info'}`} style={{ marginTop: 10 }}>
               <div>
@@ -192,7 +230,7 @@ export function LoanDetail({
                 </div>
                 <div className="insight-body">
                   {s.nextReset.baseLabel} {s.nextReset.base.toFixed(2)}% + 가산 {Number(loan.spread ?? 0).toFixed(2)}%.
-                  {afterReset && s.next && afterReset.payment !== s.next.payment && (
+                  {afterReset && s.next && s.nextReset.delta !== 0 && afterReset.payment !== s.next.payment && !s.next.grace && (
                     <>
                       {' '}
                       회차당 상환액 {formatMan(s.next.payment)} → <b>{formatMan(afterReset.payment)}원</b> 예상.
@@ -276,7 +314,11 @@ export function LoanDetail({
             </div>
           ))}
           {paidTx.length === 0 && due.length === 0 && pending.length === 0 && (
-            <p className="muted small">결제 알림으로 들어온 상환은 여기서 "정리"하거나, 회차의 "납부함"으로 기록해요.</p>
+            <p className="muted small">
+              {loan.payroll_deduction
+                ? '월급에서 먼저 공제되는 대출이라 따로 기록할 게 없어요. 월급이 공제 후 금액으로 들어오니 지출로 두 번 잡히지 않아요. 잔액은 스케줄대로 줄어요.'
+                : '결제 알림으로 들어온 상환은 여기서 "정리"하거나, 회차의 "납부함"으로 기록해요.'}
+            </p>
           )}
         </div>
 

@@ -42,7 +42,7 @@ export function Dashboard({ month, setMonth, goto, openMore }: ScreenProps) {
     const limit = new Date(t0.getTime() + 35 * 86400_000);
     const list: Upcoming[] = upcomingCardBills(cards, cardBills, now).filter((u) => u.amount > 0);
     for (const { loan, s } of loanItems) {
-      if (loan.closed) continue;
+      if (loan.closed || loan.payroll_deduction) continue; // 급여 공제는 통장에서 안 나감
       const r = s.rows.find((x) => new Date(x.date) >= t0);
       if (r) list.push({ date: new Date(r.date), label: loan.name, amount: r.payment, kind: 'loan', detail: `원금 ${formatMan(r.principal)} · 이자 ${formatMan(r.interest)}` });
     }
@@ -62,7 +62,7 @@ export function Dashboard({ month, setMonth, goto, openMore }: ScreenProps) {
   const showReview = new Date().getDate() <= 7 && month === monthKey();
   const openLoans = loanItems.filter((i) => !i.loan.closed);
   const loanBalance = openLoans.reduce((a, i) => a + i.s.balance, 0);
-  const loanDue = openLoans.flatMap((i) => i.s.rows.filter((r) => r.date.startsWith(month)));
+  const loanDue = openLoans.filter((i) => !i.loan.payroll_deduction).flatMap((i) => i.s.rows.filter((r) => r.date.startsWith(month)));
 
   const segments = sortedEntries(cur.byMajor).map(([label, value]) => ({ label, value, color: colorOf(label) }));
   const deltaPct = prev.expense > 0 ? Math.round(((cur.expense - prev.expense) / prev.expense) * 100) : null;
