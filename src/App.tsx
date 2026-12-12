@@ -7,14 +7,14 @@ import { Dashboard } from './components/Dashboard';
 import { Transactions } from './components/Transactions';
 import { Flow } from './components/Flow';
 import { Feedback } from './components/Feedback';
-import { Settings } from './components/Settings';
+import { More, MoreScreen } from './components/More';
 import { Loans } from './components/Loans';
 import { Setup } from './components/Setup';
 import { LedgerContext, LedgerState, useLedgerLoader } from './data';
 import { demoLedger } from './demo';
 import { monthKey } from './utils';
 
-export type Tab = 'dashboard' | 'transactions' | 'flow' | 'feedback' | 'loans' | 'settings';
+export type Tab = 'dashboard' | 'transactions' | 'flow' | 'feedback' | 'loans' | 'more';
 
 function MainApp({ session }: { session: Session }) {
   const ledger = useLedgerLoader(session.user.id);
@@ -24,6 +24,8 @@ function MainApp({ session }: { session: Session }) {
 function Shell({ session, ledger }: { session: Session; ledger: LedgerState }) {
   const [tab, setTab] = useState<Tab>('dashboard');
   const [month, setMonth] = useState(monthKey());
+  const [moreScreen, setMoreScreen] = useState<MoreScreen | null>(null);
+  const [tag, setTag] = useState<string | null>(null);
 
   if (!ledger.loaded) {
     return (
@@ -37,7 +39,16 @@ function Shell({ session, ledger }: { session: Session; ledger: LedgerState }) {
     return <Setup session={session} onDone={ledger.reload} />;
   }
 
-  const props = { month, setMonth, goto: setTab };
+  const openMore = (sc: MoreScreen) => {
+    setMoreScreen(sc);
+    setTab('more');
+  };
+  const goto = (t: Tab) => {
+    if (t === 'more') setMoreScreen(null);
+    if (t === 'transactions') setTag(null);
+    setTab(t);
+  };
+  const props = { month, setMonth, goto, openMore };
 
   return (
     <LedgerContext.Provider value={ledger}>
@@ -45,13 +56,22 @@ function Shell({ session, ledger }: { session: Session; ledger: LedgerState }) {
         <Header session={session} status={ledger.status} />
         <main className="main">
           {tab === 'dashboard' && <Dashboard {...props} />}
-          {tab === 'transactions' && <Transactions {...props} />}
+          {tab === 'transactions' && <Transactions key={tag ?? ''} {...props} initialTag={tag ?? undefined} />}
           {tab === 'flow' && <Flow {...props} />}
           {tab === 'feedback' && <Feedback {...props} />}
           {tab === 'loans' && <Loans />}
-          {tab === 'settings' && <Settings />}
+          {tab === 'more' && (
+            <More
+              screen={moreScreen}
+              setScreen={setMoreScreen}
+              openTag={(g) => {
+                setTag(g);
+                setTab('transactions');
+              }}
+            />
+          )}
         </main>
-        <BottomNav tab={tab} onChange={setTab} />
+        <BottomNav tab={tab} onChange={goto} />
       </div>
     </LedgerContext.Provider>
   );

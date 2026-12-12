@@ -68,7 +68,7 @@ export function Loans() {
   const cd = latest('cd91');
 
   const pending = transactions
-    .filter((t) => t.kind === 'expense')
+    .filter((t) => t.kind === 'expense' && !t.business)
     .map((t) => ({ t, m: looksLikeRepayment(t, open) }))
     .filter((x) => x.m);
 

@@ -1,8 +1,17 @@
 // 뱅크샐러드 "엑셀 내보내기" 파일 → 거래 목록.
 // 시트 이름·열 순서가 바뀌어도 동작하도록 머리글(날짜/금액/내용 …)로 열을 찾는다.
 import * as XLSX from 'xlsx';
-import { categorize, groupOf, mapBanksaladCategory } from '../../supabase/functions/_shared/categories.ts';
-import { Kind, Transaction } from '../types';
+import {
+  TRANSFER_LABEL,
+  categorize,
+  categorizeIncome,
+  groupOf,
+  looksLikeLoanPayment,
+  mapBanksaladCategory,
+  specialTransfer,
+} from '../../supabase/functions/_shared/categories.ts';
+import { Card, Kind, Transaction } from '../types';
+import { cardForMethod } from './cards';
 import { decryptXlsx, isEncryptedOffice } from './decryptXlsx';
 
 /** 비밀번호가 필요한 파일 */
@@ -19,8 +28,32 @@ export interface ImportRow {
   memo: string | null;
   fixed: boolean;
   dedupe_key: string;
+  bs_category: string | null;
+  card_id: string | null;
+  private: boolean;
+  installment_months: number | null;
   /** 이미 있는 내역(알림으로 들어온 것 포함)과 겹치는지 */
   duplicate: boolean;
+  /** 자동으로 넣은 반복 거래를 이 줄의 금액으로 바꾼다 */
+  replaceId?: string;
+  /** 상대의 용돈 카드 내역: 숨김으로만 넣을 수 있어 본인이 가져와야 함 */
+  blocked?: boolean;
+}
+
+export interface MerchantRule {
+  major: string;
+  minor: string | null;
+  fixed: boolean;
+  kind?: string | null;
+}
+
+export interface ImportContext {
+  ownerId: string;
+  myId: string;
+  existing: Transaction[];
+  rules: Map<string, MerchantRule>;
+  categoryMaps: Map<string, { major: string; minor: string | null }>;
+  cards: Card[];
 }
 
 const HEADERS = {
@@ -33,6 +66,7 @@ const HEADERS = {
   amount: ['금액', '거래금액'],
   method: ['결제수단', '자산', '계좌', '카드'],
   memo: ['메모'],
+  installment: ['할부', '할부개월', '할부기간'],
 };
 
 function findCol(header: string[], names: string[]): number {
@@ -65,11 +99,10 @@ function toDate(dateCell: unknown, timeCell: unknown): Date | null {
 
 export async function parseBanksaladFile(
   file: File,
-  ownerId: string,
-  existing: Transaction[],
-  rules: Map<string, { major: string; minor: string | null; fixed: boolean }>,
+  ctx: ImportContext,
   password?: string,
 ): Promise<ImportRow[]> {
+  const { ownerId, existing, rules, categoryMaps, cards } = ctx;
   let buf = await file.arrayBuffer();
   if (isEncryptedOffice(buf)) {
     if (!password) throw new NeedPasswordError('비밀번호가 걸린 파일이에요.');
@@ -97,31 +130,55 @@ export async function parseBanksaladFile(
       if (!date || !rawAmount) continue;
 
       const type = col.type >= 0 ? String(r[col.type]) : '';
-      const kind: Kind = /이체/.test(type) ? 'transfer' : /수입/.test(type) || (!type && rawAmount > 0) ? 'income' : 'expense';
+      let kind: Kind = /이체/.test(type) ? 'transfer' : /수입/.test(type) || (!type && rawAmount > 0) ? 'income' : 'expense';
       const amount = Math.abs(Math.round(rawAmount));
       const merchant = col.content >= 0 ? String(r[col.content]).trim() : '';
       const bsMajor = col.major >= 0 ? String(r[col.major]).trim() : '';
       const bsMinor = col.minor >= 0 ? String(r[col.minor]).trim() : '';
+      const bsCategory = bsMajor ? (bsMinor && bsMinor !== '미분류' ? `${bsMajor}/${bsMinor}` : bsMajor) : null;
+      const method = col.method >= 0 ? String(r[col.method]).trim() || null : null;
+      const text = `${merchant} ${bsMajor} ${bsMinor}`;
+
+      // 카드대금·선불충전은 이체, 대출 원리금은 상환
+      const tt = kind === 'income' ? null : specialTransfer(`${text} 출금`);
+      if (tt) kind = 'transfer';
+      else if (kind !== 'income' && (/^대출/.test(bsMajor) || looksLikeLoanPayment(`${text} 출금`))) kind = 'repayment';
+
+      const rule = rules.get(merchant);
+      if (rule?.kind && !tt && kind !== 'repayment') kind = rule.kind as Kind;
 
       let major = '미분류';
       let minor: string | null = null;
       let fixed = false;
       if (kind === 'expense') {
-        const rule = rules.get(merchant);
-        if (rule) {
+        const mapped = bsCategory ? categoryMaps.get(bsCategory) ?? categoryMaps.get(bsMajor) : undefined;
+        if (rule && (!rule.kind || rule.kind === 'expense')) {
           ({ major, minor, fixed } = rule);
+        } else if (mapped) {
+          major = mapped.major;
+          minor = mapped.minor;
+          fixed = !!groupOf(major).fixed;
         } else {
           const kw = categorize(merchant);
-          const mapped = mapBanksaladCategory(bsMajor, bsMinor);
-          major = kw.major !== '미분류' ? kw.major : mapped ?? '미분류';
+          const builtin = mapBanksaladCategory(bsMajor, bsMinor);
+          major = kw.major !== '미분류' ? kw.major : builtin ?? '미분류';
           minor = kw.major !== '미분류' ? kw.minor ?? null : null;
           fixed = kw.major !== '미분류' ? kw.fixed : !!groupOf(major).fixed;
         }
       } else if (kind === 'income') {
-        major = /급여|월급|상여/.test(`${bsMajor}${bsMinor}${merchant}`) ? '급여' : '기타수입';
+        major = rule?.kind === 'income' ? rule.major : categorizeIncome(text);
+        minor = rule?.kind === 'income' ? rule.minor : null;
+      } else if (kind === 'repayment') {
+        major = '대출상환';
+        fixed = true;
       } else {
-        major = '이체';
+        major = tt ? TRANSFER_LABEL[tt] : '이체';
       }
+
+      const card = kind === 'expense' ? cardForMethod(cards, method, ownerId) : undefined;
+      const isPrivate = !!card?.allowance_card;
+      const instRaw = col.installment >= 0 ? String(r[col.installment]) : '';
+      const inst = Number(instRaw.replace(/[^0-9]/g, ''));
 
       const iso = date.toISOString();
       const t = date.getTime();
@@ -129,9 +186,19 @@ export async function parseBanksaladFile(
         (e) =>
           e.owner_user_id === ownerId &&
           e.amount === amount &&
-          e.kind === kind &&
+          (e.kind === kind || (e.kind === 'expense' && kind === 'repayment')) &&
           Math.abs(new Date(e.occurred_at).getTime() - t) <= 10 * 60_000,
       );
+      // 반복 거래로 미리 들어간 자동이체: 앞뒤 3일 안 같은 금액이거나 같은 이름이면 같은 거래
+      const rec = duplicate
+        ? undefined
+        : existing.find(
+            (e) =>
+              e.recurring_id &&
+              e.kind === kind &&
+              Math.abs(new Date(e.occurred_at).getTime() - t) <= 3 * 86400_000 &&
+              (e.amount === amount || (merchant && e.merchant.replace(/\s+/g, '') === merchant.replace(/\s+/g, ''))),
+          );
 
       out.push({
         occurred_at: iso,
@@ -140,11 +207,17 @@ export async function parseBanksaladFile(
         merchant,
         major,
         minor,
-        method: col.method >= 0 ? String(r[col.method]).trim() || null : null,
+        method,
         memo: col.memo >= 0 ? String(r[col.memo]).trim() || null : null,
         fixed,
         dedupe_key: `bs:${ownerId}:${iso}:${kind}:${amount}:${merchant.replace(/\s+/g, '')}`,
-        duplicate,
+        bs_category: bsCategory,
+        card_id: card?.id ?? null,
+        private: isPrivate,
+        installment_months: kind === 'expense' && inst > 1 ? inst : null,
+        duplicate: duplicate || (!!rec && rec.amount === amount),
+        replaceId: rec && rec.amount !== amount ? rec.id : undefined,
+        blocked: isPrivate && ownerId !== ctx.myId,
       });
     }
     return out;

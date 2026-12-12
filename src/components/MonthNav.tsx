@@ -5,6 +5,8 @@ export interface ScreenProps {
   month: MonthKey;
   setMonth: (m: MonthKey) => void;
   goto: (t: import('../App').Tab) => void;
+  /** 더보기 안의 화면 열기 */
+  openMore?: (s: import('./More').MoreScreen) => void;
 }
 
 export function MonthNav({ month, setMonth }: Pick<ScreenProps, 'month' | 'setMonth'>) {

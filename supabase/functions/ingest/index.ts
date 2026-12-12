@@ -8,7 +8,7 @@
 // 배포: pnpm supabase functions deploy ingest --no-verify-jwt
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { parseNotification, dedupeKey } from '../_shared/parse.ts';
-import { categorize } from '../_shared/categories.ts';
+import { BUSINESS_EXPENSE, BUSINESS_INCOME, TRANSFER_LABEL, categorize, categorizeIncome } from '../_shared/categories.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -69,24 +69,60 @@ Deno.serve(async (req) => {
   const hid = member.household_id as string;
   const uid = member.user_id as string;
 
-  // 결제 취소: 최근 7일 안의 같은 금액 지출을 찾아 지운다
+  // 가족 설정: 사업 계좌 키워드, 카드
+  const [{ data: hh }, { data: cards }] = await Promise.all([
+    admin.from('households').select('business_keywords').eq('id', hid).single(),
+    admin.from('cards').select('id, owner_user_id, method_aliases, allowance_card').eq('household_id', hid).eq('active', true),
+  ]);
+  const business = ((hh?.business_keywords ?? []) as string[]).some((k) => k.trim() && raw.includes(k.trim()));
+  const card = parsed.method
+    ? ((cards ?? []) as { id: string; owner_user_id: string | null; method_aliases: string[]; allowance_card: boolean }[])
+        .filter((c) => c.method_aliases.includes(parsed.method!) && (!c.owner_user_id || c.owner_user_id === uid))
+        .sort((a, b) => Number(b.owner_user_id === uid) - Number(a.owner_user_id === uid))[0]
+    : undefined;
+
+  // 결제 취소: 같은 금액이면 원래 결제를 지우고, 일부 취소면 환불로 연결한다
   if (parsed.cancel) {
-    const since = new Date(Date.now() - 7 * 86400_000).toISOString();
-    const { data: match } = await admin
+    const since = new Date(Date.now() - 60 * 86400_000).toISOString();
+    const { data: recent } = await admin
       .from('transactions')
-      .select('id')
+      .select('id, amount, merchant, major, minor, private, occurred_at')
       .eq('household_id', hid)
       .eq('owner_user_id', uid)
       .eq('kind', 'expense')
-      .eq('amount', parsed.amount)
       .gte('occurred_at', since)
       .order('occurred_at', { ascending: false })
-      .limit(1);
-    if (match?.[0]) {
-      await admin.from('transactions').delete().eq('id', match[0].id);
-      return json({ ok: true, cancelled: match[0].id });
+      .limit(200);
+    const list = recent ?? [];
+    const exact = list.find((r) => Number(r.amount) === parsed.amount && Date.now() - new Date(r.occurred_at).getTime() <= 7 * 86400_000);
+    if (exact) {
+      await admin.from('transactions').delete().eq('id', exact.id);
+      return json({ ok: true, cancelled: exact.id });
     }
-    return json({ ok: true, skipped: 'cancel without match' });
+    const m = parsed.merchant.replace(/\s+/g, '');
+    const partial = list.find(
+      (r) => Number(r.amount) > parsed.amount && m && (r.merchant.replace(/\s+/g, '').includes(m) || m.includes(r.merchant.replace(/\s+/g, ''))),
+    );
+    const { error: refundErr } = await admin.from('transactions').insert({
+      household_id: hid,
+      owner_user_id: uid,
+      occurred_at: parsed.occurredAt.toISOString(),
+      kind: 'refund',
+      amount: parsed.amount,
+      major: partial?.major ?? '미분류',
+      minor: partial?.minor ?? null,
+      merchant: parsed.merchant || partial?.merchant || '',
+      method: parsed.method ?? null,
+      card_id: card?.id ?? null,
+      private: partial?.private ?? !!card?.allowance_card,
+      refund_of: partial?.id ?? null,
+      scope: 'shared',
+      source: 'notification',
+      raw,
+      dedupe_key: dedupeKey(uid, { ...parsed, kind: 'refund' }),
+    });
+    if (refundErr && refundErr.code !== '23505') return json({ error: refundErr.message }, 500);
+    return json({ ok: true, refund: true, linked: partial?.id ?? null });
   }
 
   // 뱅크샐러드 알림과 카드사 알림이 같은 결제로 두 번 오는 경우: ±3분 안 같은 금액이면 건너뜀
@@ -97,31 +133,39 @@ Deno.serve(async (req) => {
     .eq('household_id', hid)
     .eq('owner_user_id', uid)
     .eq('amount', parsed.amount)
-    .eq('kind', parsed.kind)
     .gte('occurred_at', new Date(t - 3 * 60_000).toISOString())
     .lte('occurred_at', new Date(t + 3 * 60_000).toISOString())
     .limit(1);
   if (near?.[0]) return json({ ok: true, skipped: 'duplicate', id: near[0].id });
 
-  // 카테고리: 가족이 직접 고친 가맹점 규칙 → 키워드 규칙 순
+  // 분류: 가족이 직접 고친 규칙(받는 사람 포함) → 자동 규칙
+  const { data: rule } = await admin
+    .from('merchant_rules')
+    .select('major, minor, fixed, kind')
+    .eq('household_id', hid)
+    .eq('merchant', parsed.merchant)
+    .maybeSingle();
+  let kind: string = parsed.kind;
+  if (rule?.kind && !parsed.transferType) kind = rule.kind;
+
   let major = '미분류';
   let minor: string | null = null;
   let fixed = false;
-  if (parsed.kind === 'expense') {
-    const { data: rule } = await admin
-      .from('merchant_rules')
-      .select('major, minor, fixed')
-      .eq('household_id', hid)
-      .eq('merchant', parsed.merchant)
-      .maybeSingle();
-    const c = rule ?? categorize(parsed.merchant);
+  if (business && (kind === 'expense' || kind === 'income')) {
+    major = kind === 'expense' ? BUSINESS_EXPENSE : BUSINESS_INCOME;
+  } else if (kind === 'expense') {
+    const c = rule && (!rule.kind || rule.kind === 'expense') ? rule : categorize(parsed.merchant);
     major = c.major;
     minor = c.minor ?? null;
     fixed = !!c.fixed;
-  } else if (parsed.kind === 'income') {
-    major = /급여|월급|상여/.test(raw) ? '급여' : '기타수입';
+  } else if (kind === 'income') {
+    major = rule?.kind === 'income' ? rule.major : categorizeIncome(raw);
+    minor = rule?.kind === 'income' ? rule.minor ?? null : null;
+  } else if (kind === 'repayment') {
+    major = '대출상환';
+    fixed = true;
   } else {
-    major = '이체';
+    major = parsed.transferType ? TRANSFER_LABEL[parsed.transferType] : '이체';
   }
 
   const { data: inserted, error } = await admin
@@ -130,17 +174,21 @@ Deno.serve(async (req) => {
       household_id: hid,
       owner_user_id: uid,
       occurred_at: parsed.occurredAt.toISOString(),
-      kind: parsed.kind,
+      kind,
       amount: parsed.amount,
       major,
       minor,
       merchant: parsed.merchant,
       method: parsed.method ?? null,
+      card_id: card?.id ?? null,
+      private: kind === 'expense' && !business && !!card?.allowance_card,
+      business,
+      installment_months: kind === 'expense' && parsed.installmentMonths && parsed.installmentMonths > 1 ? parsed.installmentMonths : null,
       fixed,
       scope: 'shared',
       source: 'notification',
       raw,
-      dedupe_key: dedupeKey(uid, parsed),
+      dedupe_key: dedupeKey(uid, { ...parsed, kind }),
     })
     .select('id')
     .single();

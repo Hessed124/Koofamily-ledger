@@ -4,10 +4,28 @@ import { Budget, Loan, Member, Transaction } from './types';
 import { LoanSummary } from './lib/loanSchedule';
 import { MonthKey, daysInMonth, formatMan, shiftMonth, txMonth } from './utils';
 
+export interface BusinessSummary {
+  revenue: number;
+  expense: number;
+  /** 순이익 = 매출 − 사업지출 */
+  net: number;
+  /** 세금용으로 떼어둘 돈 (매출 × 비율) */
+  tax: number;
+  /** 가정 수입으로 들어가는 돈 = 순이익 − 세금 (0 이상) */
+  toHousehold: number;
+  count: number;
+}
+
 export interface MonthSummary {
   month: MonthKey;
+  /** 가정 수입 (사업은 순이익만) */
   income: number;
+  incomeRegular: number;
+  incomeIrregular: number;
+  byIncome: Map<string, number>;
+  /** 지출 (환불 뺀 값, 사업·숨김 제외) */
   expense: number;
+  refund: number;
   fixed: number;
   variable: number;
   /** 대출 상환 (지출 아님) */
@@ -22,13 +40,24 @@ export interface MonthSummary {
   byMember: Map<string, number>;
   byMerchant: Map<string, { amount: number; count: number; major: string }>;
   count: number;
+  business: BusinessSummary;
 }
 
-export function summarize(txs: Transaction[], month: MonthKey): MonthSummary {
+/** 사업 매출 중 세금으로 떼어둘 비율(%) — 가족 설정에서 바뀐다 */
+let TAX_RATE = 10;
+export function setBusinessTaxRate(rate: number | undefined) {
+  if (rate != null && Number.isFinite(Number(rate))) TAX_RATE = Number(rate);
+}
+
+export function summarize(txs: Transaction[], month: MonthKey, taxRate = TAX_RATE): MonthSummary {
   const s: MonthSummary = {
     month,
     income: 0,
+    incomeRegular: 0,
+    incomeIrregular: 0,
+    byIncome: new Map(),
     expense: 0,
+    refund: 0,
     fixed: 0,
     variable: 0,
     repayment: 0,
@@ -40,34 +69,58 @@ export function summarize(txs: Transaction[], month: MonthKey): MonthSummary {
     byMember: new Map(),
     byMerchant: new Map(),
     count: 0,
+    business: { revenue: 0, expense: 0, net: 0, tax: 0, toHousehold: 0, count: 0 },
+  };
+  const addIncome = (major: string, v: number) => {
+    s.income += v;
+    s.byIncome.set(major, (s.byIncome.get(major) ?? 0) + v);
+    if (groupOf(major, 'income').regular) s.incomeRegular += v;
+    else s.incomeIrregular += v;
   };
   for (const t of txs) {
+    if (t.private) continue;
     if (txMonth(t.occurred_at) !== month) continue;
+    if (t.business) {
+      const b = s.business;
+      if (t.kind === 'income') b.revenue += t.amount;
+      else if (t.kind === 'expense') b.expense += t.amount;
+      else if (t.kind === 'refund') b.expense -= t.amount;
+      else continue;
+      b.count++;
+      continue;
+    }
     if (t.kind === 'income') {
-      s.income += t.amount;
+      addIncome(t.major, t.amount);
     } else if (t.kind === 'repayment') {
       s.repayment += t.amount;
       const interest = t.interest_part ?? 0;
       s.repayInterest += interest;
       s.repayPrincipal += t.principal_part ?? t.amount - interest;
-    } else if (t.kind === 'expense') {
-      s.count++;
-      s.expense += t.amount;
-      if (t.fixed) s.fixed += t.amount;
+    } else if (t.kind === 'expense' || t.kind === 'refund') {
+      const v = t.kind === 'refund' ? -t.amount : t.amount;
+      if (t.kind === 'expense') s.count++;
+      else s.refund += t.amount;
+      s.expense += v;
+      if (t.fixed) s.fixed += v;
       else {
-        s.variable += t.amount;
-        s.byMajorVariable.set(t.major, (s.byMajorVariable.get(t.major) ?? 0) + t.amount);
+        s.variable += v;
+        s.byMajorVariable.set(t.major, (s.byMajorVariable.get(t.major) ?? 0) + v);
       }
-      s.byMajor.set(t.major, (s.byMajor.get(t.major) ?? 0) + t.amount);
+      s.byMajor.set(t.major, (s.byMajor.get(t.major) ?? 0) + v);
       const owner = t.owner_user_id ?? 'unknown';
-      s.byMember.set(owner, (s.byMember.get(owner) ?? 0) + t.amount);
+      s.byMember.set(owner, (s.byMember.get(owner) ?? 0) + v);
       const key = t.merchant || '(가맹점 없음)';
       const cur = s.byMerchant.get(key) ?? { amount: 0, count: 0, major: t.major };
-      cur.amount += t.amount;
-      cur.count++;
+      cur.amount += v;
+      if (t.kind === 'expense') cur.count++;
       s.byMerchant.set(key, cur);
     }
   }
+  const b = s.business;
+  b.net = b.revenue - b.expense;
+  b.tax = Math.round((b.revenue * taxRate) / 100);
+  b.toHousehold = Math.max(0, b.net - b.tax);
+  if (b.toHousehold > 0) addIncome('사업소득', b.toHousehold);
   s.net = s.income - s.expense - s.repayment;
   return s;
 }
@@ -197,7 +250,7 @@ export function buildInsights(
   const food = cur.byMajor.get('식비') ?? 0;
   if (food > 0) {
     const delivery = txs
-      .filter((t) => t.kind === 'expense' && txMonth(t.occurred_at) === month && t.minor === '배달')
+      .filter((t) => t.kind === 'expense' && !t.business && txMonth(t.occurred_at) === month && t.minor === '배달')
       .reduce((a, t) => a + t.amount, 0);
     if (delivery / food >= 0.35 && delivery >= 100_000) {
       out.push({
@@ -223,12 +276,26 @@ export function buildInsights(
     });
   }
 
-  // 7) 고정비 비율
-  if (cur.income > 0 && cur.fixed / cur.income >= 0.5) {
+  // 7) 고정비 비율 — 정기 수입 기준 (성과급 같은 비정기 수입은 빼고 본다)
+  const baseIncome = cur.incomeRegular || cur.income;
+  if (baseIncome > 0 && cur.fixed / baseIncome >= 0.5) {
     out.push({
       tone: 'warn',
-      title: `고정비가 수입의 ${Math.round((cur.fixed / cur.income) * 100)}%`,
+      title: `고정비가 ${cur.incomeRegular ? '정기 ' : ''}수입의 ${Math.round((cur.fixed / baseIncome) * 100)}%`,
       body: '고정비가 수입의 절반을 넘으면 저축 여력이 거의 없어요. 통신·보험·구독부터 다시 비교해 보세요.',
+    });
+  }
+
+  // 비정기 수입 안내
+  if (cur.incomeIrregular >= 300_000) {
+    const parts = sortedEntries(cur.byIncome)
+      .filter(([m]) => !groupOf(m, 'income').regular)
+      .map(([m, v]) => `${m} ${formatMan(v)}`)
+      .join(', ');
+    out.push({
+      tone: 'tip',
+      title: `비정기 수입 ${formatMan(cur.incomeIrregular)}원`,
+      body: `${parts}. 생활비로 섞이기 전에 비상금이나 대출 중도상환처럼 쓸 곳을 먼저 정해 두세요.`,
     });
   }
 
@@ -310,7 +377,7 @@ export function detectSubscriptions(txs: Transaction[], month: MonthKey): Subscr
   const months = [month, shiftMonth(month, -1), shiftMonth(month, -2)];
   const map = new Map<string, Map<MonthKey, number[]>>();
   for (const t of txs) {
-    if (t.kind !== 'expense' || !t.merchant) continue;
+    if (t.kind !== 'expense' || t.business || !t.merchant) continue;
     const mk = txMonth(t.occurred_at);
     if (!months.includes(mk)) continue;
     if (!map.has(t.merchant)) map.set(t.merchant, new Map());

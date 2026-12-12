@@ -1,14 +1,14 @@
 import { ChangeEvent, FormEvent, useState } from 'react';
 import { supabase } from '../supabase';
 import { useLedger } from '../data';
-import { ImportRow, NeedPasswordError, parseBanksaladFile } from '../lib/banksalad';
+import { ImportRow, MerchantRule, NeedPasswordError, parseBanksaladFile } from '../lib/banksalad';
 import { formatKRWBare, formatMan, txMonth } from '../utils';
 import { Modal } from './Modal';
 
-type Rules = Map<string, { major: string; minor: string | null; fixed: boolean }>;
+type Rules = Map<string, MerchantRule>;
 
 export function ExcelImportModal({ onClose }: { onClose: () => void }) {
-  const { household, userId, members, transactions, reload } = useLedger();
+  const { household, userId, members, transactions, privateTx, cards, categoryMaps, reload } = useLedger();
   const [file, setFile] = useState<File | null>(null);
   const [needPw, setNeedPw] = useState(false);
   const [password, setPassword] = useState('');
@@ -20,8 +20,8 @@ export function ExcelImportModal({ onClose }: { onClose: () => void }) {
   const [done, setDone] = useState<number | null>(null);
 
   const loadRules = async (): Promise<Rules> => {
-    const { data } = await supabase.from('merchant_rules').select('merchant,major,minor,fixed').eq('household_id', household!.id);
-    return new Map((data ?? []).map((r) => [r.merchant as string, r as { major: string; minor: string | null; fixed: boolean }]));
+    const { data } = await supabase.from('merchant_rules').select('merchant,major,minor,fixed,kind').eq('household_id', household!.id);
+    return new Map((data ?? []).map((r) => [r.merchant as string, r as MerchantRule]));
   };
 
   const parse = async (f: File, pw?: string, who = owner) => {
@@ -29,7 +29,20 @@ export function ExcelImportModal({ onClose }: { onClose: () => void }) {
     setError(null);
     setBusy(true);
     try {
-      setRows(await parseBanksaladFile(f, who, transactions, await loadRules(), pw));
+      setRows(
+        await parseBanksaladFile(
+          f,
+          {
+            ownerId: who,
+            myId: userId,
+            existing: [...transactions, ...privateTx],
+            rules: await loadRules(),
+            categoryMaps: new Map(categoryMaps.map((c) => [c.bs_category, { major: c.major, minor: c.minor }])),
+            cards,
+          },
+          pw,
+        ),
+      );
       setNeedPw(false);
     } catch (err) {
       if (err instanceof NeedPasswordError) {
@@ -63,11 +76,20 @@ export function ExcelImportModal({ onClose }: { onClose: () => void }) {
 
   const doImport = async () => {
     if (!rows || !household) return;
-    const target = rows.filter((r) => !(skipDup && r.duplicate));
+    const target = rows.filter((r) => !r.blocked && !r.replaceId && !(skipDup && r.duplicate));
+    const replace = rows.filter((r) => !r.blocked && r.replaceId);
     setBusy(true);
     setError(null);
     try {
-      const payload = target.map(({ duplicate: _d, ...r }) => ({
+      // 반복 거래로 미리 들어간 자동이체는 엑셀 금액으로 맞춘다
+      for (const r of replace) {
+        const { error } = await supabase
+          .from('transactions')
+          .update({ amount: r.amount, occurred_at: r.occurred_at, method: r.method, bs_category: r.bs_category })
+          .eq('id', r.replaceId!);
+        if (error) throw error;
+      }
+      const payload = target.map(({ duplicate: _d, replaceId: _r, blocked: _b, ...r }) => ({
         ...r,
         household_id: household.id,
         owner_user_id: owner,
@@ -80,7 +102,7 @@ export function ExcelImportModal({ onClose }: { onClose: () => void }) {
           .upsert(payload.slice(i, i + 500), { onConflict: 'household_id,dedupe_key', ignoreDuplicates: true });
         if (error) throw error;
       }
-      setDone(payload.length);
+      setDone(payload.length + replace.length);
       reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : '가져오기 실패');
@@ -102,6 +124,11 @@ export function ExcelImportModal({ onClose }: { onClose: () => void }) {
     byMonth.set(m, v);
   }
   const unclassified = rows?.filter((r) => r.kind === 'expense' && r.major === '미분류').length ?? 0;
+  const blocked = rows?.filter((r) => r.blocked).length ?? 0;
+  const replacing = rows?.filter((r) => r.replaceId && !r.blocked).length ?? 0;
+  const moved = rows?.filter((r) => r.kind === 'transfer' && (r.major === '카드대금' || r.major === '선불충전')).length ?? 0;
+  const repay = rows?.filter((r) => r.kind === 'repayment').length ?? 0;
+  const ownerName = members.find((m) => m.user_id === owner)?.display_name ?? '';
 
   return (
     <Modal title="뱅크샐러드 내역 가져오기" onClose={onClose}>
@@ -190,6 +217,29 @@ export function ExcelImportModal({ onClose }: { onClose: () => void }) {
                 <span>이미 있는 내역과 겹침</span>
                 <strong>{dup}건</strong>
               </div>
+              {moved > 0 && (
+                <div className="metric">
+                  <span>카드대금·선불충전 (이체로, 지출 제외)</span>
+                  <strong>{moved}건</strong>
+                </div>
+              )}
+              {repay > 0 && (
+                <div className="metric">
+                  <span>대출 상환 (지출 제외, 대출 탭에서 연결)</span>
+                  <strong>{repay}건</strong>
+                </div>
+              )}
+              {replacing > 0 && (
+                <div className="metric">
+                  <span>반복 거래 금액 맞춤</span>
+                  <strong>{replacing}건</strong>
+                </div>
+              )}
+              {blocked > 0 && (
+                <p className="muted small" style={{ margin: '6px 0' }}>
+                  {ownerName}님 용돈 카드 내역 {blocked}건은 숨김 거래라 {ownerName}님이 직접 가져와야 해요. 이번에는 빼고 가져와요.
+                </p>
+              )}
               {unclassified > 0 && (
                 <div className="metric">
                   <span>카테고리 못 정한 지출</span>
@@ -235,7 +285,7 @@ export function ExcelImportModal({ onClose }: { onClose: () => void }) {
           {error && <div className="error">{error}</div>}
           {rows && (
             <button className="btn primary block" onClick={doImport} disabled={busy}>
-              {busy ? '가져오는 중…' : `${rows.length - (skipDup ? dup : 0)}건 가져오기`}
+              {busy ? '가져오는 중…' : `${rows.filter((r) => !r.blocked && !(skipDup && r.duplicate)).length}건 가져오기`}
             </button>
           )}
         </div>

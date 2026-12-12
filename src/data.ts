@@ -1,12 +1,38 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from './supabase';
-import { BaseRate, Budget, Household, Loan, Member, Prepayment, RateOverride, SyncStatus, Transaction } from './types';
+import {
+  BaseRate,
+  Budget,
+  Card,
+  CardBill,
+  CardUsage,
+  CategoryMap,
+  Household,
+  Loan,
+  Member,
+  Prepayment,
+  RateOverride,
+  RecurringRule,
+  SyncStatus,
+  Transaction,
+} from './types';
+import { monthKey, shiftMonth } from './utils';
+import { setBusinessTaxRate } from './insights';
 
 export interface LedgerState {
   household: Household | null;
   members: Member[];
+  /** 가족이 함께 보는 내역 (숨김 거래 제외) */
   transactions: Transaction[];
+  /** 내 숨김 거래 (개인 용돈 사용) */
+  privateTx: Transaction[];
   budgets: Budget[];
+  cards: Card[];
+  recurring: RecurringRule[];
+  categoryMaps: CategoryMap[];
+  /** 카드 실적: 이번 달 / 지난달 사용액, 올해 사용액 (숨김 포함 합계) */
+  cardUsage: { thisMonth: CardUsage[]; lastMonth: CardUsage[]; year: CardUsage[] };
+  cardBills: CardBill[];
   loans: Loan[];
   overrides: RateOverride[];
   prepayments: Prepayment[];
@@ -28,6 +54,7 @@ export function useLedger(): LedgerState {
 function normalizeTx(t: Transaction): Transaction {
   return {
     ...t,
+    tags: t.tags ?? [],
     amount: Number(t.amount),
     principal_part: t.principal_part == null ? null : Number(t.principal_part),
     interest_part: t.interest_part == null ? null : Number(t.interest_part),
@@ -88,6 +115,12 @@ export function useLedgerLoader(userId: string): LedgerState {
   const [members, setMembers] = useState<Member[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [cards, setCards] = useState<Card[]>([]);
+  const [recurring, setRecurring] = useState<RecurringRule[]>([]);
+  const [categoryMaps, setCategoryMaps] = useState<CategoryMap[]>([]);
+  const [cardUsage, setCardUsage] = useState<LedgerState['cardUsage']>({ thisMonth: [], lastMonth: [], year: [] });
+  const [cardBills, setCardBills] = useState<CardBill[]>([]);
+  const recurringDone = useRef(false);
   const [loans, setLoans] = useState<Loan[]>([]);
   const [overrides, setOverrides] = useState<RateOverride[]>([]);
   const [prepayments, setPrepayments] = useState<Prepayment[]>([]);
@@ -95,6 +128,29 @@ export function useLedgerLoader(userId: string): LedgerState {
   const [status, setStatus] = useState<SyncStatus>('idle');
   const [loaded, setLoaded] = useState(false);
   const running = useRef(false);
+
+  /** 카드 실적·청구 예정 (숨김 거래까지 더한 합계만 서버에서 받는다) */
+  const loadCardStats = useCallback(async () => {
+    const now = new Date();
+    const thisM = monthKey(now);
+    const iso = (mk: string) => new Date(`${mk}-01T00:00:00`).toISOString();
+    const [a, b, y, bills] = await Promise.all([
+      supabase.rpc('card_usage', { p_from: iso(thisM), p_to: iso(shiftMonth(thisM, 1)) }),
+      supabase.rpc('card_usage', { p_from: iso(shiftMonth(thisM, -1)), p_to: iso(thisM) }),
+      supabase.rpc('card_usage', { p_from: iso(`${now.getFullYear()}-01`), p_to: iso(`${now.getFullYear() + 1}-01`) }),
+      supabase.rpc('card_bills', { p_from: `${shiftMonth(thisM, -1)}-01`, p_to: `${shiftMonth(thisM, 61)}-01` }),
+    ]);
+    const u = (r: { data: unknown }) => ((r.data ?? []) as CardUsage[]).map((x) => ({ ...x, amount: Number(x.amount) }));
+    setCardUsage({ thisMonth: u(a), lastMonth: u(b), year: u(y) });
+    setCardBills(
+      ((bills.data ?? []) as CardBill[]).map((x) => ({
+        ...x,
+        lump: Number(x.lump),
+        installment: Number(x.installment),
+        installment_left: Number(x.installment_left),
+      })),
+    );
+  }, []);
 
   const reload = useCallback(async () => {
     if (running.current) return;
@@ -116,17 +172,31 @@ export function useLedgerLoader(userId: string): LedgerState {
         return;
       }
       const hid = me.household_id as string;
+      // 날짜가 된 반복 거래(자동이체·용돈)를 먼저 채운다 (하루 한 번 서버에서도 돈다)
+      if (!recurringDone.current) {
+        recurringDone.current = true;
+        await supabase.rpc('generate_recurring', { p_household: hid });
+      }
       // 최근 13개월 (전년 동월 비교까지)
       const since = new Date();
       since.setMonth(since.getMonth() - 13, 1);
       since.setHours(0, 0, 0, 0);
       const [h, m, b, t, l] = await Promise.all([
         supabase.from('households').select('*').eq('id', hid).single(),
-        supabase.from('household_members').select('household_id,user_id,display_name,color').eq('household_id', hid),
+        supabase.from('household_members').select('household_id,user_id,display_name,color,annual_salary').eq('household_id', hid),
         supabase.from('budgets').select('*').eq('household_id', hid),
         fetchAllTransactions(hid, since.toISOString()),
         supabase.from('loans').select('*').eq('household_id', hid).order('start_date'),
       ]);
+      const [cd, rr, cm] = await Promise.all([
+        supabase.from('cards').select('*').eq('household_id', hid).order('created_at'),
+        supabase.from('recurring_rules').select('*').eq('household_id', hid).order('day_of_month'),
+        supabase.from('category_maps').select('*').eq('household_id', hid),
+      ]);
+      setCards(((cd.data ?? []) as Card[]).map((c) => ({ ...c, performance_target: c.performance_target == null ? null : Number(c.performance_target) })));
+      setRecurring(((rr.data ?? []) as RecurringRule[]).map((r) => ({ ...r, amount: Number(r.amount) })));
+      setCategoryMaps((cm.data ?? []) as CategoryMap[]);
+      await loadCardStats();
       const loanRows = ((l.data ?? []) as Loan[]).map(normalizeLoan);
       const ids = loanRows.map((x) => x.id);
       const [ov, pp, br] = await Promise.all([
@@ -138,8 +208,9 @@ export function useLedgerLoader(userId: string): LedgerState {
       setOverrides(((ov.data ?? []) as RateOverride[]).map((o) => ({ ...o, rate: Number(o.rate) })));
       setPrepayments(((pp.data ?? []) as Prepayment[]).map((p) => ({ ...p, amount: Number(p.amount), fee: Number(p.fee) })));
       setBaseRates(br);
+      setBusinessTaxRate((h.data as Household | null)?.business_tax_rate);
       setHousehold(h.data as Household);
-      setMembers((m.data ?? []) as Member[]);
+      setMembers(((m.data ?? []) as Member[]).map((x) => ({ ...x, annual_salary: x.annual_salary == null ? null : Number(x.annual_salary) })));
       setBudgets(((b.data ?? []) as Budget[]).map((x) => ({ ...x, monthly_amount: Number(x.monthly_amount) })));
       setTransactions(t);
       setStatus('synced');
@@ -149,7 +220,7 @@ export function useLedgerLoader(userId: string): LedgerState {
       running.current = false;
       setLoaded(true);
     }
-  }, [userId]);
+  }, [userId, loadCardStats]);
 
   useEffect(() => {
     reload();
@@ -167,6 +238,11 @@ export function useLedgerLoader(userId: string): LedgerState {
   }, [reload]);
 
   // 실시간: 상대방 폰에서 결제 알림이 들어오면 바로 반영
+  const statsTimer = useRef<number>();
+  const scheduleStats = useCallback(() => {
+    window.clearTimeout(statsTimer.current);
+    statsTimer.current = window.setTimeout(() => loadCardStats(), 1500);
+  }, [loadCardStats]);
   useEffect(() => {
     if (!household) return;
     const ch = supabase
@@ -175,6 +251,7 @@ export function useLedgerLoader(userId: string): LedgerState {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'transactions', filter: `household_id=eq.${household.id}` },
         (payload) => {
+          scheduleStats();
           setTransactions((prev) => {
             if (payload.eventType === 'DELETE') {
               const id = (payload.old as { id: string }).id;
@@ -187,14 +264,37 @@ export function useLedgerLoader(userId: string): LedgerState {
         },
       )
       .on('postgres_changes', { event: '*', schema: 'public', table: 'loans', filter: `household_id=eq.${household.id}` }, () => reload())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'cards', filter: `household_id=eq.${household.id}` }, () => reload())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'recurring_rules', filter: `household_id=eq.${household.id}` }, () => reload())
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'base_rates' }, () => reload())
       .subscribe();
     return () => {
       supabase.removeChannel(ch);
     };
-  }, [household, reload]);
+  }, [household, reload, scheduleStats]);
 
-  return { household, members, transactions, budgets, loans, overrides, prepayments, baseRates, status, loaded, userId, reload };
+  const shared = useMemo(() => transactions.filter((t) => !t.private), [transactions]);
+  const privateTx = useMemo(() => transactions.filter((t) => t.private && t.owner_user_id === userId), [transactions, userId]);
+  return {
+    household,
+    members,
+    transactions: shared,
+    privateTx,
+    budgets,
+    cards,
+    recurring,
+    categoryMaps,
+    cardUsage,
+    cardBills,
+    loans,
+    overrides,
+    prepayments,
+    baseRates,
+    status,
+    loaded,
+    userId,
+    reload,
+  };
 }
 
 // ---------- 쓰기 ----------
@@ -218,18 +318,19 @@ export async function deleteTransaction(id: string) {
   if (error) throw error;
 }
 
-/** 카테고리를 고치면 같은 가맹점은 다음부터 그 카테고리로 들어오게 학습 */
+/** 카테고리를 고치면 같은 가맹점(받는 사람)은 다음부터 그 분류·종류로 들어오게 학습 */
 export async function learnMerchant(
   householdId: string,
   merchant: string,
   major: string,
   minor: string | null,
   fixed: boolean,
+  kind?: 'expense' | 'income' | 'transfer' | null,
 ) {
   if (!merchant.trim()) return;
   await supabase
     .from('merchant_rules')
-    .upsert({ household_id: householdId, merchant: merchant.trim(), major, minor, fixed });
+    .upsert({ household_id: householdId, merchant: merchant.trim(), major, minor, fixed, kind: kind ?? null });
 }
 
 export async function saveBudget(householdId: string, major: string, amount: number) {
@@ -306,4 +407,118 @@ export async function recordRepayment(
 export async function refreshRates() {
   const { error } = await supabase.functions.invoke('rates-sync', { body: {} });
   if (error) throw error;
+}
+
+// ---------- 카드 ----------
+
+export type CardInput = Omit<Card, 'id' | 'household_id'>;
+
+export async function saveCard(householdId: string, input: CardInput, id?: string) {
+  const row = { ...input, household_id: householdId };
+  const { error } = id ? await supabase.from('cards').update(row).eq('id', id) : await supabase.from('cards').insert(row);
+  if (error) throw error;
+}
+
+export async function deleteCard(id: string) {
+  const { error } = await supabase.from('cards').delete().eq('id', id);
+  if (error) throw error;
+}
+
+// ---------- 반복 거래 ----------
+
+export type RecurringInput = Omit<RecurringRule, 'id' | 'household_id' | 'last_generated'>;
+
+export async function saveRecurring(householdId: string, input: RecurringInput, id?: string) {
+  const row = { ...input, household_id: householdId };
+  const { error } = id
+    ? await supabase.from('recurring_rules').update(row).eq('id', id)
+    : await supabase.from('recurring_rules').insert(row);
+  if (error) throw error;
+  await supabase.rpc('generate_recurring', { p_household: householdId });
+}
+
+export async function deleteRecurring(id: string) {
+  const { error } = await supabase.from('recurring_rules').delete().eq('id', id);
+  if (error) throw error;
+}
+
+// ---------- 뱅크샐러드 분류 연결표 ----------
+
+/** 연결을 저장하고, 이미 들어온 내역 중 아직 미분류인 것도 바꾼다 */
+export async function saveCategoryMap(householdId: string, bsCategory: string, major: string, minor: string | null) {
+  const { error } = await supabase
+    .from('category_maps')
+    .upsert({ household_id: householdId, bs_category: bsCategory, major, minor });
+  if (error) throw error;
+  await supabase
+    .from('transactions')
+    .update({ major, minor })
+    .eq('household_id', householdId)
+    .eq('bs_category', bsCategory)
+    .eq('kind', 'expense')
+    .eq('major', '미분류');
+}
+
+export async function deleteCategoryMap(householdId: string, bsCategory: string) {
+  await supabase.from('category_maps').delete().eq('household_id', householdId).eq('bs_category', bsCategory);
+}
+
+// ---------- 환불 ----------
+
+export async function addRefund(original: Transaction, amount: number, date: string, memo?: string) {
+  const { error } = await supabase.from('transactions').insert({
+    household_id: original.household_id,
+    owner_user_id: original.owner_user_id,
+    occurred_at: new Date(`${date}T12:00:00`).toISOString(),
+    kind: 'refund',
+    amount,
+    major: original.major,
+    minor: original.minor,
+    merchant: original.merchant,
+    method: original.method,
+    card_id: original.card_id ?? null,
+    private: !!original.private,
+    business: !!original.business,
+    refund_of: original.id,
+    tags: original.tags ?? [],
+    memo: memo ?? null,
+    scope: 'shared',
+    source: 'manual',
+  });
+  if (error) throw error;
+}
+
+// ---------- 가족·내 설정 ----------
+
+export async function updateHousehold(id: string, patch: Partial<Household>) {
+  const { error } = await supabase.from('households').update(patch).eq('id', id);
+  if (error) throw error;
+}
+
+export async function updateMySalary(householdId: string, userId: string, salary: number | null) {
+  const { error } = await supabase
+    .from('household_members')
+    .update({ annual_salary: salary })
+    .eq('household_id', householdId)
+    .eq('user_id', userId);
+  if (error) throw error;
+}
+
+/** 기간 내역 전체 (내보내기·1년 결산용). 상대의 숨김 거래는 서버가 주지 않는다 */
+export async function fetchRange(householdId: string, fromIso: string, toIso: string): Promise<Transaction[]> {
+  const out: Transaction[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from('transactions')
+      .select('*')
+      .eq('household_id', householdId)
+      .gte('occurred_at', fromIso)
+      .lt('occurred_at', toIso)
+      .order('occurred_at')
+      .range(from, from + 999);
+    if (error) throw error;
+    out.push(...((data ?? []) as Transaction[]).map(normalizeTx));
+    if (!data || data.length < 1000) break;
+  }
+  return out;
 }

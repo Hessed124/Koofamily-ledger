@@ -6,6 +6,8 @@ export interface CategoryGroup {
   color: string;
   /** 기본적으로 고정비로 볼지 */
   fixed?: boolean;
+  /** 수입: 매달 들어오는 정기 수입인지 */
+  regular?: boolean;
   items: string[];
 }
 
@@ -21,19 +23,56 @@ export const EXPENSE_GROUPS: CategoryGroup[] = [
   { major: '의료·건강', color: '#7AA095', items: ['병원', '약국', '운동'] },
   { major: '자녀·교육', color: '#C49445', items: ['학원', '교재', '육아용품'] },
   { major: '여가·여행', color: '#E07659', items: ['여행', '숙박', '문화·공연', '취미'] },
-  { major: '경조사·선물', color: '#B23A3A', items: ['경조사', '선물', '용돈'] },
+  { major: '경조사·선물', color: '#B23A3A', items: ['경조사', '선물', '부모님 용돈'] },
+  { major: '용돈', color: '#7C8FA6', fixed: true, items: [] },
   { major: '미분류', color: '#9A8B7B', items: [] },
 ];
 
 export const INCOME_GROUPS: CategoryGroup[] = [
-  { major: '급여', color: '#5C7A6E', items: ['남편 급여', '아내 급여', '상여'] },
-  { major: '사업소득', color: '#8FAE9F', items: ['에어비앤비', '기타 사업'] },
-  { major: '기타수입', color: '#B8964F', items: ['이자·배당', '환급', '용돈', '기타'] },
+  { major: '급여', color: '#5C7A6E', regular: true, items: ['남편 급여', '아내 급여'] },
+  { major: '수당', color: '#7AA095', regular: true, items: ['부모급여', '아동수당', '기타 수당'] },
+  { major: '사업소득', color: '#8FAE9F', regular: true, items: [] },
+  { major: '성과급·상여', color: '#B8964F', items: ['성과급', '명절 상여', '인센티브'] },
+  { major: '연말정산 환급', color: '#C49445', items: [] },
+  { major: '부수입', color: '#D9826A', items: ['강의·원고료', '중고거래', '기타'] },
+  { major: '기타수입', color: '#9A8B7B', items: ['이자·배당', '환급', '용돈', '기타'] },
 ];
+
+/** 사업 거래는 가정 분류와 따로 둔다 */
+export const BUSINESS_EXPENSE = '사업지출';
+export const BUSINESS_INCOME = '매출';
+
+/** 입금 문구 → 수입 분류 */
+export function categorizeIncome(text: string): string {
+  if (/상여|성과급|인센티브|보너스|PS\b|PI\b/i.test(text)) return '성과급·상여';
+  if (/연말정산|근로소득.*환급/.test(text)) return '연말정산 환급';
+  if (/아동수당|부모급여|양육수당|보육|육아수당|첫만남/.test(text)) return '수당';
+  if (/급여|월급|salary/i.test(text)) return '급여';
+  return '기타수입';
+}
+
+/** 지출처럼 보이지만 실제로는 돈이 옮겨가는 것 */
+export function specialTransfer(text: string): 'card_bill' | 'prepaid' | null {
+  if (/승인/.test(text) && !/출금|충전/.test(text)) return null;
+  if (/카드\s*(결제)?\s*대금|카드\s*값|결제\s*대금|카드\s*청구/.test(text)) return 'card_bill';
+  if (
+    /쿠페이|쿠팡\s*페이\s*머니|쿠팡\s*\(\s*쿠페이/.test(text) ||
+    /(네이버\s*페이|카카오\s*페이|토스\s*페이|페이코|쿠팡).{0,12}(머니)?\s*충전|충전.{0,12}(쿠팡|네이버\s*페이|카카오\s*페이|토스\s*페이|페이코)/.test(text)
+  )
+    return 'prepaid';
+  return null;
+}
+
+export const TRANSFER_LABEL = { card_bill: '카드대금', prepaid: '선불충전' } as const;
+
+/** 대출 원리금 출금 */
+export function looksLikeLoanPayment(text: string): boolean {
+  return /대출|원리금/.test(text) && /출금|자동이체|납부|상환|이체/.test(text) && !/승인|입금/.test(text);
+}
 
 export function groupOf(major: string, kind: 'expense' | 'income' = 'expense'): CategoryGroup {
   const list = kind === 'income' ? INCOME_GROUPS : EXPENSE_GROUPS;
-  return list.find((g) => g.major === major) ?? EXPENSE_GROUPS[EXPENSE_GROUPS.length - 1];
+  return list.find((g) => g.major === major) ?? (kind === 'income' ? INCOME_GROUPS[INCOME_GROUPS.length - 1] : EXPENSE_GROUPS[EXPENSE_GROUPS.length - 1]);
 }
 
 export function colorOf(major: string, kind: 'expense' | 'income' = 'expense'): string {
@@ -104,12 +143,13 @@ export function mapBanksaladCategory(major: string, minor?: string): string | nu
     [/쇼핑|온라인|의류|패션|가전|가구/, '쇼핑'],
     [/교통|자동차|주유|택시|대중교통/, '교통'],
     [/주거|통신|관리비|공과금|월세/, '주거·통신'],
-    [/보험|금융|이자|대출|수수료/, '보험·금융'],
+    [/보험|금융|수수료/, '보험·금융'],
     [/구독|멤버십|OTT|정기/, '구독'],
     [/의료|건강|병원|약국|운동|헬스/, '의료·건강'],
     [/교육|학습|자녀|육아/, '자녀·교육'],
     [/여행|숙박|문화|여가|취미|영화|공연/, '여가·여행'],
-    [/경조사|선물|회비|용돈/, '경조사·선물'],
+    [/경조사|선물|회비|부모님/, '경조사·선물'],
+    [/용돈/, '용돈'],
   ];
   for (const [re, ours] of table) if (re.test(s)) return ours;
   return null;

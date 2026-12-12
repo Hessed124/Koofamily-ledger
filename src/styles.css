@@ -1538,3 +1538,42 @@ input, button, select, textarea {
 }
 .loan-mini-amount { font-size: 20px; font-weight: 700; margin: 2px 0; }
 .loan-mini-amount small { font-size: 12px; color: var(--ink-muted); font-weight: 500; }
+
+/* =================================================================
+   카드·용돈·사업·태그·결산·더보기
+   ================================================================= */
+.sub-screen { display: flex; flex-direction: column; gap: 12px; }
+.sub-screen h2 { margin: 0; font-size: 24px; }
+.sub-screen .screen-header { margin-bottom: 0; }
+.back-btn { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 8px; padding: 4px 0; }
+.more-item { width: 100%; text-align: left; font: inherit; color: inherit; background: var(--card); border: none; cursor: pointer; gap: 10px; }
+.more-item .cat-dot svg { display: block; }
+.tag-box {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--card);
+}
+.tag-box input { flex: 1; min-width: 120px; border: none !important; padding: 4px !important; background: transparent !important; }
+.tag-chip {
+  display: inline-flex; align-items: center; gap: 3px; padding: 3px 6px 3px 9px; border-radius: 999px;
+  background: var(--bg-elevated); font-size: 12.5px; font-weight: 600;
+}
+.tag-chip button { border: none; background: none; padding: 0; color: var(--ink-soft); cursor: pointer; display: flex; }
+.item-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; font-size: 11px; color: var(--accent); }
+.item-title .badge svg { vertical-align: -1px; }
+.badge.neg { color: var(--neg); }
+.refunded { display: block; font-size: 10.5px; color: var(--pos); font-weight: 500; }
+.tag-head { display: flex; align-items: center; gap: 8px; margin: 4px 0 12px; }
+.tag-head .link-btn { margin-left: auto; }
+.metric.sub { font-size: 11.5px; color: var(--ink-soft); margin-top: -4px; }
+.cat-dot.small { width: 10px; height: 10px; min-width: 10px; font-size: 0; }
+.review-banner {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer;
+  background: var(--bg-elevated);
+}
+.review-banner span { flex: 1; }
+.section-title { font-size: 15px; margin: 8px 0 0; }
+.year-bars { display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; height: 120px; margin-top: 10px; }
+.year-bar { display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; }
+.year-bar-pair { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 2px; }
+.year-bar-pair div { width: 40%; border-radius: 3px 3px 0 0; min-height: 1px; }
+.year-bar span { font-size: 10px; color: var(--ink-soft); }
