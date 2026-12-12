@@ -1,10 +1,10 @@
-# gusine-ledger (구씨네 가계부) 작업 규칙
+# Koofamily-ledger (구씨네 가계부) 작업 규칙
 
 부부(남편·아내)가 함께 쓰는 가계부. 목적은 **돈의 흐름을 보는 것**.
 airbnb-ledger(`../가계부`)와 같은 구조(Vite + React + TS PWA, Supabase, GitHub Pages)를 따른다.
 
 ## 저장소
-- 사용하는 저장소: **https://github.com/Hessed124/gusine-ledger** (`origin`, 기본 브랜치 `main`)
+- 사용하는 저장소: **https://github.com/Hessed124/Koofamily-ledger** (`origin`, 기본 브랜치 `main`)
 
 ## 최신화 점검 (각 단계마다 반드시 실행)
 아래 Git 작업 흐름의 **모든 단계(1~5) 직전**에 로컬 코드가 GitHub 최신 상태인지 점검한다.
