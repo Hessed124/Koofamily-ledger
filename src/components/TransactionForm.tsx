@@ -1,6 +1,6 @@
 import { FormEvent, KeyboardEvent, useMemo, useState } from 'react';
-import { EyeOff, Undo2, X } from 'lucide-react';
-import { addRefund, deleteTransaction, learnMerchant, recordRepayment, saveTransaction, useLedger } from '../data';
+import { EyeOff, Repeat, Undo2, X } from 'lucide-react';
+import { addRefund, deleteTransaction, learnMerchant, recordRepayment, saveRecurring, saveTransaction, useLedger } from '../data';
 import { useLoanSummaries } from './Loans';
 import { estimateSplit, localYmd } from '../lib/loanStatus';
 import {
@@ -27,7 +27,8 @@ export interface TxPreset {
 const INSTALLMENT_CHOICES = [2, 3, 4, 5, 6, 10, 12];
 
 export function TransactionForm({ tx, onClose, preset }: { tx: Transaction | null; onClose: () => void; preset?: TxPreset }) {
-  const { household, userId, members, cards, transactions, privateTx, removeTx } = useLedger();
+  const { household, userId, members, cards, transactions, privateTx, removeTx, recurring, reload } = useLedger();
+  const [recDone, setRecDone] = useState<string | null>(null);
   const loanItems = useLoanSummaries().filter((i) => !i.loan.closed);
   const [loanId, setLoanId] = useState(tx?.loan_id ?? '');
   const [pPart, setPPart] = useState(tx?.principal_part != null ? String(tx.principal_part) : '');
@@ -225,6 +226,46 @@ export function TransactionForm({ tx, onClose, preset }: { tx: Transaction | nul
       setRefundAmt('');
     } catch (err) {
       setError(err instanceof Error ? err.message : '환불 저장 실패');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // 같은 이름의 반복 거래가 이미 있는지
+  const sameRule = recurring.find((r) => r.active && r.kind === 'expense' && r.name.replace(/\s+/g, '') === merchant.trim().replace(/\s+/g, ''));
+
+  /** 이 내역으로 매달 반복 거래 만들기. 이 내역이 있는 달은 이미 있으니 다음 달부터 */
+  const makeRecurring = async () => {
+    if (!household || !tx) return;
+    const n = Number(amount.replace(/[^0-9]/g, ''));
+    const d = new Date(when);
+    const day = d.getDate();
+    if (tx.source !== 'manual' && !confirm('알림·엑셀로 매달 들어오는 결제라면 두 번 잡혀요. 그래도 등록할까요?')) return;
+    const now = new Date();
+    const base = d > now ? d : now;
+    const start = new Date(base.getFullYear(), base.getMonth() + 1, 1);
+    const startMonth = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-01`;
+    setBusy(true);
+    setError(null);
+    try {
+      await saveRecurring(household.id, {
+        owner_user_id: owner,
+        name: merchant.trim(),
+        kind: 'expense',
+        amount: n,
+        major,
+        minor: minor || null,
+        day_of_month: day,
+        fixed: true,
+        business: false,
+        start_month: startMonth,
+        end_month: null,
+        active: true,
+      });
+      await reload();
+      setRecDone(`${start.getMonth() + 1}월부터 매달 ${day}일에 ${n.toLocaleString('ko-KR')}원이 자동으로 들어가요. 더보기 › 반복 거래에서 고칠 수 있어요.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '반복 거래를 만들지 못했어요');
     } finally {
       setBusy(false);
     }
@@ -479,6 +520,26 @@ export function TransactionForm({ tx, onClose, preset }: { tx: Transaction | nul
             <input type="checkbox" checked={fixed} onChange={(e) => setFixed(e.target.checked)} />
             고정비 (매달 나가는 돈)
           </label>
+        )}
+        {kind === 'expense' && !business && fixed && tx && !tx.recurring_id && (
+          <div className="rec-offer">
+            {recDone ? (
+              <span className="small">✅ {recDone}</span>
+            ) : sameRule ? (
+              <span className="muted small">"{sameRule.name}" 반복 거래에 이미 있어요 (매달 {sameRule.day_of_month}일).</span>
+            ) : (
+              <>
+                <button type="button" className="btn block" onClick={makeRecurring} disabled={busy || !merchant.trim() || !(Number(amount.replace(/[^0-9]/g, '')) > 0)}>
+                  <Repeat size={16} /> 매달 반복 거래로 등록
+                </button>
+                <span className="muted small">
+                  {tx.source !== 'manual'
+                    ? `이 내역은 ${tx.source === 'notification' ? '결제 알림' : '엑셀'}으로 들어왔어요. 매달 알림·엑셀로 들어오는 돈이면 등록하지 마세요 — 두 번 잡혀요.`
+                    : '알림 없이 나가는 자동이체(관리비, 학원비 등)를 매달 같은 날 자동으로 넣어요.'}
+                </span>
+              </>
+            )}
+          </div>
         )}
 
         {(kind === 'expense' || kind === 'refund') && !business && isMine && (

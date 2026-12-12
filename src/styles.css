@@ -1625,3 +1625,6 @@ input, button, select, textarea {
 .cat-pick-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .cat-pick-btn { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 9px 4px; border-radius: 10px; border: 1px solid transparent; background: var(--card); color: var(--ink); font-size: 13px; cursor: pointer; word-break: keep-all; text-align: center; line-height: 1.2; }
 .cat-pick-btn.active { border-color: var(--ink); font-weight: 700; }
+
+/* 고정비 → 반복 거래 등록 */
+.rec-offer { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--bg-elevated); margin-top: -4px; }
