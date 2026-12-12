@@ -1,6 +1,6 @@
 // 분류 관리: 대분류·소분류 추가 / 이름 바꾸기 / 삭제. 기본 목록은 뱅크샐러드 분류를 따른다.
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
 import { addCategory, deleteCategory, renameCategory, updateCategory, useLedger } from '../data';
 import { colorOf } from '../../supabase/functions/_shared/categories.ts';
 import { Category } from '../types';
@@ -17,8 +17,30 @@ export function Categories() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const majors = categories.filter((c) => c.kind === kind && c.minor === '');
-  const minorsOf = (major: string) => categories.filter((c) => c.kind === kind && c.major === major && c.minor !== '');
+  const [ordering, setOrdering] = useState(false);
+  const bySort = (a: Category, b: Category) => a.sort - b.sort;
+  const majors = categories.filter((c) => c.kind === kind && c.minor === '').sort(bySort);
+  const minorsOf = (major: string) => categories.filter((c) => c.kind === kind && c.major === major && c.minor !== '').sort(bySort);
+
+  /** 같은 줄 안에서 한 칸 위·아래로. 순서를 10, 20, 30… 으로 다시 매긴다 */
+  const move = (list: Category[], i: number, dir: -1 | 1) => {
+    const j = i + dir;
+    if (j < 0 || j >= list.length) return;
+    const next = [...list];
+    [next[i], next[j]] = [next[j], next[i]];
+    const changed = next.map((c, k) => ({ c, sort: (k + 1) * 10 })).filter(({ c, sort }) => c.sort !== sort);
+    run(() => Promise.all(changed.map(({ c, sort }) => updateCategory(c.id, { sort }))));
+  };
+  const arrows = (list: Category[], i: number) => (
+    <span className="order-btns" onClick={(e) => e.stopPropagation()}>
+      <button className="icon-btn" aria-label="위로" disabled={busy || i === 0} onClick={() => move(list, i, -1)}>
+        <ArrowUp size={16} />
+      </button>
+      <button className="icon-btn" aria-label="아래로" disabled={busy || i === list.length - 1} onClick={() => move(list, i, 1)}>
+        <ArrowDown size={16} />
+      </button>
+    </span>
+  );
 
   // 불러온 내역(최근 13개월) 기준 건수
   const counts = useMemo(() => {
@@ -127,10 +149,17 @@ export function Categories() {
         </button>
       </div>
 
+      <div className="order-bar">
+        <span className="muted small">{ordering ? '화살표로 순서를 바꿔요. 내역·예산 화면에도 이 순서로 나와요.' : ''}</span>
+        <button className={`btn ${ordering ? 'primary' : ''}`} onClick={() => setOrdering(!ordering)}>
+          {ordering ? '완료' : '순서 바꾸기'}
+        </button>
+      </div>
+
       {error && <div className="error">{error}</div>}
 
       <div className="list cat-list">
-        {majors.map((c) => {
+        {majors.map((c, ci) => {
           const isOpen = open === c.major;
           const subs = minorsOf(c.major);
           return (
@@ -145,6 +174,7 @@ export function Categories() {
                     {subs.length ? `소분류 ${subs.length}` : ''}
                     {count(c.major) ? ` · ${count(c.major)}건` : ''}
                   </span>
+                  {ordering && arrows(majors, ci)}
                   {isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                 </div>
               )}
@@ -166,7 +196,7 @@ export function Categories() {
                       </>
                     )}
                   </div>
-                  {subs.map((s) =>
+                  {subs.map((s, si) =>
                     editing && editing.major === c.major && editing.minor === s.minor ? (
                       <div key={s.id}>
                         {nameInput(editing.text, (text) => setEditing({ ...editing, text }), saveRename, () => setEditing(null), '소분류 이름')}
@@ -175,12 +205,18 @@ export function Categories() {
                       <div key={s.id} className="cat-sub">
                         <span>{s.minor}</span>
                         <span className="muted small">{count(c.major, s.minor) ? `${count(c.major, s.minor)}건` : ''}</span>
+                        {ordering ? (
+                          arrows(subs, si)
+                        ) : (
+                          <>
                         <button className="icon-btn" aria-label="이름 바꾸기" onClick={() => setEditing({ major: c.major, minor: s.minor, text: s.minor })}>
                           <Pencil size={14} />
                         </button>
                         <button className="icon-btn" aria-label="삭제" onClick={() => remove(c.major, s.minor)} disabled={busy}>
                           <Trash2 size={14} />
                         </button>
+                          </>
+                        )}
                       </div>
                     ),
                   )}

@@ -1628,3 +1628,8 @@ input, button, select, textarea {
 
 /* 고정비 → 반복 거래 등록 */
 .rec-offer { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--bg-elevated); margin-top: -4px; }
+
+/* 분류 순서 바꾸기 */
+.order-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.order-btns { display: inline-flex; gap: 2px; }
+.order-btns .icon-btn:disabled { opacity: .25; }
