@@ -166,8 +166,13 @@ export async function parseBanksaladFile(
       };
       if (kind === 'expense') {
         const bs = fromBanksalad('expense');
+        const kwFirst = categorize(merchant);
         if (rule && (!rule.kind || rule.kind === 'expense')) {
           ({ major, minor, fixed } = rule);
+        } else if (kwFirst.strong) {
+          major = kwFirst.major;
+          minor = kwFirst.minor ?? null;
+          fixed = kwFirst.fixed;
         } else if (bs && bs.major !== '미분류') {
           ({ major, minor } = bs);
           fixed = !!groupOf(major).fixed && hasCategory(major);
