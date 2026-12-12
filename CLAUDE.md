@@ -46,8 +46,10 @@ git rev-list --left-right --count HEAD...origin/main   # "앞섬  뒤처짐" 커
 
 ## Supabase
 - 스키마는 `supabase/migrations/*.sql` 에 번호 순으로 추가한다. 이미 적용된 파일은 수정하지 않고 새 파일을 만든다.
-- 적용: `pnpm supabase db push` (프로젝트 link 필요: `pnpm supabase link --project-ref <ref>`)
-- Edge Function 배포: `pnpm supabase functions deploy <이름> --no-verify-jwt` (`ingest` 는 MacroDroid 가 호출하므로 JWT 검증을 끈다. 대신 구성원별 `ingest_token` 으로 인증한다.)
+- 프로젝트: `Koofamily-ledger` (ref `fcwaaekgkqitiksaquuj`, 서울 `ap-northeast-2`). DB 비밀번호는 `.env.local` 의 `SUPABASE_DB_PASSWORD` (커밋 금지)
+- 적용: `pnpm supabase db push --linked` (처음 한 번 link: `pnpm supabase link --project-ref fcwaaekgkqitiksaquuj`)
+- 인증 설정(사이트 주소 등)은 `supabase/config.toml` 을 고친 뒤 `pnpm supabase config push` 로 반영한다. 무료 요금제라 메일 템플릿은 바꿀 수 없다.
+- Edge Function 배포: `pnpm supabase functions deploy <이름> --no-verify-jwt --use-api` (`ingest` 는 MacroDroid 가 호출하므로 JWT 검증을 끈다. 대신 구성원별 `ingest_token` 으로 인증한다.)
 - 스키마·함수 변경도 위 Git 작업 흐름과 함께 진행하고, 적용 결과를 보고에 포함한다.
 - Supabase 는 운영 DB 에 직접 붙는다. 개발 중 데이터 수정/삭제에 주의한다.
 
