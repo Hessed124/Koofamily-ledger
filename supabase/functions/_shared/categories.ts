@@ -16,7 +16,7 @@ export interface CategoryGroup {
 // 기본 분류 — 뱅크샐러드 분류를 따른다. 앱에서는 가족별 분류(categories 테이블)로 바뀐다 (setCategoryGroups).
 export const EXPENSE_GROUPS: CategoryGroup[] = [
   { major: '식비', color: '#C45A3A', items: ['외식', '배달', '식재료(오프라인)', '식재료(온라인)', '간식'] },
-  { major: '카페/간식', color: '#B8964F', items: ['커피/음료', '베이커리', '디저트'] },
+  { major: '카페/간식', color: '#B8964F', items: ['커피/음료', '베이커리', '디저트', '편의점'] },
   { major: '술/유흥', color: '#8E4A5A', items: ['술집', '유흥'] },
   { major: '생활', color: '#8B9F6B', items: ['생필품', '다이소', '세탁'] },
   { major: '쇼핑', color: '#D9826A', items: ['온라인쇼핑', '의류', '가구/가전/홈데코', '잡화'] },
@@ -108,7 +108,9 @@ export function colorOf(major: string, kind: 'expense' | 'income' = 'expense'): 
 }
 
 // 가맹점 이름 키워드 → 카테고리. 위에서부터 처음 맞는 규칙을 쓴다.
-const RULES: { re: RegExp; major: string; minor?: string; fixed?: boolean }[] = [
+const CONVENIENCE = /gs25|\bcu\b|씨유|세븐일레븐|7-eleven|이마트24|emart24|미니스톱|편의점/i;
+
+const RULES: { re: RegExp; major: string; minor?: string; fixed?: boolean; strong?: boolean }[] = [
   { re: /넷플릭스|netflix|디즈니|disney|티빙|tving|웨이브|wavve|쿠팡플레이|왓챠/i, major: '문화/여가', minor: '구독', fixed: true },
   { re: /유튜브|youtube|멜론|지니뮤직|스포티파이|spotify|애플뮤직|플로/i, major: '문화/여가', minor: '구독', fixed: true },
   { re: /쿠팡\s*와우|네이버\s*플러스|배민클럽|요기패스|스마일클럽/i, major: '문화/여가', minor: '구독', fixed: true },
@@ -118,7 +120,8 @@ const RULES: { re: RegExp; major: string; minor?: string; fixed?: boolean }[] = 
   { re: /이마트|홈플러스|롯데마트|코스트코|트레이더스|하나로마트|마트|노브랜드|컬리|오아시스|정육|농협/i, major: '식비', minor: '식재료(오프라인)' },
   { re: /파리바게뜨|뚜레쥬르|베이커리|던킨|성심당/i, major: '카페/간식', minor: '베이커리' },
   { re: /배스킨|설빙|디저트/i, major: '카페/간식', minor: '디저트' },
-  { re: /gs25|cu\b|씨유|세븐일레븐|7-eleven|이마트24|편의점/i, major: '식비', minor: '간식' },
+  // 편의점은 뱅크샐러드 분류보다 이 규칙이 먼저 (strong)
+  { re: CONVENIENCE, major: '카페/간식', minor: '편의점', strong: true },
   { re: /식당|김밥|치킨|피자|버거|맥도날드|롯데리아|맘스터치|서브웨이|국밥|고기|횟집|분식|반점|초밥|스시|레스토랑|bbq|교촌|bhc/i, major: '식비', minor: '외식' },
   { re: /다이소/i, major: '생활', minor: '다이소' },
   { re: /헤어|미용/i, major: '미용', minor: '미용실' },
@@ -160,16 +163,23 @@ export interface Categorized {
   major: string;
   minor?: string;
   fixed: boolean;
+  /** 뱅크샐러드 분류보다 먼저 쓸 규칙인지 */
+  strong?: boolean;
 }
 
 export function categorize(merchant: string): Categorized {
   const m = merchant.trim();
   for (const r of RULES) {
     if (r.re.test(m)) {
-      if (!hasCategory(r.major)) continue;
+      if (!hasCategory(r.major)) {
+        // 가족이 이 대분류를 다른 대분류의 소분류로 옮겼으면 거기로 (예: 식비 › 카페/간식)
+        const host = EXPENSE_GROUPS.find((g) => g.items.includes(r.major));
+        if (!host) continue;
+        return { major: host.major, minor: r.major, fixed: r.fixed ?? !!host.fixed, strong: r.strong };
+      }
       const g = groupOf(r.major);
       const minor = r.minor && g.items.includes(r.minor) ? r.minor : undefined;
-      return { major: r.major, minor, fixed: r.fixed ?? !!g.fixed };
+      return { major: r.major, minor, fixed: r.fixed ?? !!g.fixed, strong: r.strong };
     }
   }
   return { major: '미분류', fixed: false };
