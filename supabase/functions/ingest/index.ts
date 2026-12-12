@@ -2,8 +2,8 @@
 // 두 사람의 갤럭시 폰에서 MacroDroid 가 알림이 뜰 때마다 이 주소로 POST 한다.
 //
 //   POST https://<project>.supabase.co/functions/v1/ingest
-//   { "token": "<설정 화면의 개인 토큰>", "app": "[app_name]", "title": "[notification_title]",
-//     "text": "[notification]" }
+//   쿼리 파라미터 token=<설정 화면의 개인 토큰>, app=[app_name], title=[notification_title], text=[notification]
+//   (JSON 본문 {"token": …, "app": …, "title": …, "text": …} 도 받는다)
 //
 // 배포: pnpm supabase functions deploy ingest --no-verify-jwt
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -26,15 +26,21 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
 
-  let body: Record<string, string>;
-  try {
-    const raw = await req.text();
-    // MacroDroid 는 Content-Type 을 안 붙이기도 해서 직접 파싱. form 형식도 허용.
-    body = raw.trim().startsWith('{')
-      ? JSON.parse(raw)
-      : Object.fromEntries(new URLSearchParams(raw));
-  } catch {
-    return json({ error: 'invalid body' }, 400);
+  // 값은 세 군데 어디서 와도 된다 (권장: 주소 뒤 쿼리 파라미터 — MacroDroid 가 알아서 인코딩해서
+  // 알림 문구에 따옴표·줄바꿈이 있어도 깨지지 않는다)
+  //   1) ?token=..&app=..&title=..&text=..   2) form 본문   3) JSON 본문
+  const body: Record<string, string> = Object.fromEntries(new URL(req.url).searchParams);
+  const reqText = await req.text();
+  if (reqText.trim()) {
+    try {
+      Object.assign(
+        body,
+        reqText.trim().startsWith("{") ? JSON.parse(reqText) : Object.fromEntries(new URLSearchParams(reqText)),
+      );
+    } catch {
+      // JSON 이 알림 문구 때문에 깨졌으면 쿼리 파라미터 값만으로 진행
+      if (!body.token) return json({ error: 'invalid body' }, 400);
+    }
   }
 
   const token = (body.token ?? '').trim();

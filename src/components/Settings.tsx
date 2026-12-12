@@ -38,7 +38,7 @@ export function Settings() {
     reload();
   };
 
-  const body = `{"token":"${token ?? ''}","app":"[app_name]","title":"[notification_title]","text":"[notification]"}`;
+  const myUrl = `${INGEST_URL}?token=${token ?? ''}`;
 
   return (
     <div className="screen">
@@ -88,17 +88,23 @@ export function Settings() {
             <span className="muted small">카드사 앱도 같이 고르면 중복될 수 있어요. 뱅크샐러드 지출 알림이 켜져 있다면 뱅크샐러드 하나만 고르는 걸 추천해요. (같은 결제가 3분 안에 두 번 오면 하나만 기록돼요)</span>
           </li>
           <li>
-            <b>동작</b>: 웹 → <b>HTTP 요청</b> → 방식 <b>POST</b>
+            <b>동작</b>: 웹 상호작용 → <b>HTTP 요청</b> → 요청 방식 <b>POST</b>
             <div className="copy-field">
-              <span>URL</span>
-              <code>{INGEST_URL}</code>
-              <button onClick={() => copy(INGEST_URL)}><Copy size={14} /></button>
+              <span>URL (내 전용 주소 · 토큰 포함)</span>
+              <code>{!token ? '토큰을 불러오는 중…' : showToken ? myUrl : `${INGEST_URL}?token=••••••••`}</code>
+              <button onClick={() => token && copy(myUrl)}><Copy size={14} /></button>
             </div>
             <div className="copy-field">
-              <span>본문 (Content-Type: application/json)</span>
-              <code>{!token ? '토큰을 불러오는 중…' : showToken ? body : body.replace(token, '••••••••')}</code>
-              <button onClick={() => copy(body)}><Copy size={14} /></button>
+              <span>쿼리 파라미터 3개 (이름 → 값)</span>
+              <code>
+                app → [app_name]
+                <br />
+                title → [notification_title]
+                <br />
+                text → [notification]
+              </code>
             </div>
+            <span className="muted small">값의 [ ] 부분은 직접 치지 말고 값 칸 옆 <b>…</b>(매직 텍스트) 버튼으로 골라 넣어요.</span>
           </li>
           <li>매크로 저장 → MacroDroid에 <b>알림 접근 권한</b> 허용 → 배터리 최적화 <b>제외</b></li>
         </ol>
