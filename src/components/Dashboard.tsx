@@ -120,105 +120,6 @@ export function Dashboard({ month, setMonth, goto, openMore }: ScreenProps) {
         </button>
       )}
 
-      {upcoming.length > 0 && month === monthKey() && (
-        <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span className="eyebrow">다가오는 결제 · 통장에서 나갈 돈</span>
-            {openMore && cards.length > 0 && (
-              <button className="link-btn" onClick={() => openMore('cards')}>
-                카드 <ArrowRight size={14} />
-              </button>
-            )}
-          </div>
-          {upcoming.slice(0, 6).map((u, i) => (
-            <div key={i} className="cut-row">
-              <span className="muted" style={{ width: 48 }}>
-                {u.date.getMonth() + 1}/{u.date.getDate()}
-              </span>
-              <span className="cut-name">
-                {u.label}
-                <small className="muted"> · {u.kind === 'card' ? '카드값' : u.kind === 'loan' ? '대출' : '자동이체'}{u.detail ? ` · ${u.detail}` : ''}</small>
-              </span>
-              <b className="tabular">{formatMan(u.amount)}</b>
-            </div>
-          ))}
-          <div className="metric" style={{ marginTop: 6 }}>
-            <span>합계{instLeft > 0 ? ` · 남은 할부금 ${formatMan(instLeft)}` : ''}</span>
-            <strong>{formatMan(upcoming.reduce((a, u) => a + u.amount, 0))}원</strong>
-          </div>
-        </div>
-      )}
-
-      {(openLoans.length > 0 || cur.repayment > 0) && (
-        <button className="card loan-mini" onClick={() => goto('loans')}>
-          <div>
-            <span className="eyebrow">대출 상환 · 지출과 별도</span>
-            <div className="loan-mini-amount tabular">
-              ₩ {formatKRWBare(cur.repayment || loanDue.reduce((a, r) => a + r.amount, 0))}
-              {!cur.repayment && loanDue.length > 0 && <small> 예정</small>}
-            </div>
-            <div className="muted small" style={{ margin: 0 }}>
-              원금 {formatMan(cur.repayPrincipal || loanDue.reduce((a, r) => a + r.principal, 0))} · 이자{' '}
-              {formatMan(cur.repayInterest || loanDue.reduce((a, r) => a + r.interest, 0))}
-            </div>
-          </div>
-          <div style={{ textAlign: 'right' }}>
-            <span className="eyebrow">남은 대출</span>
-            <div className="tabular" style={{ fontWeight: 700 }}>{formatMan(loanBalance)}</div>
-            <ArrowRight size={14} />
-          </div>
-        </button>
-      )}
-
-      {insights.length > 0 && (
-        <div className="section">
-          <div className="dash-section-title">
-            <h2 className="serif">이번 달 피드백</h2>
-            <button className="link-btn" onClick={() => goto('feedback')}>
-              전체 보기 <ArrowRight size={14} />
-            </button>
-          </div>
-          <div className="insight-list">
-            {insights.slice(0, 3).map((i, k) => (
-              <InsightCard key={k} insight={i} />
-            ))}
-          </div>
-        </div>
-      )}
-
-      {segments.length > 0 && (
-        <div className="donut-card">
-          <div className="donut-card-header">
-            <span className="eyebrow">어디에 썼나</span>
-            <span className="donut-card-total tabular">고정 {formatMan(cur.fixed)} · 변동 {formatMan(cur.variable)}</span>
-          </div>
-          <div className="donut-wrap">
-            <DonutChart
-              segments={segments}
-              hoveredIndex={hover}
-              onHoverChange={setHover}
-              centerLabel={hover !== null ? segments[hover].label : '지출'}
-              centerValue={formatMan(hover !== null ? segments[hover].value : cur.expense)}
-            />
-          </div>
-          <ul className="donut-legend">
-            {segments.map((s, i) => (
-              <li
-                key={s.label}
-                className={hover === i ? 'active' : hover !== null ? 'dimmed' : ''}
-                onMouseEnter={() => setHover(i)}
-                onMouseLeave={() => setHover(null)}
-              >
-                <span className="legend-dot" style={{ background: s.color }} />
-                <span className="legend-name">{s.label}</span>
-                <span className="legend-pct">{Math.round((s.value / cur.expense) * 100)}%</span>
-                <span className="legend-amount tabular">{formatKRWBare(s.value)}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
       {budgets.length > 0 && (
         <div className="card">
           <span className="eyebrow">예산</span>
@@ -261,6 +162,39 @@ export function Dashboard({ month, setMonth, goto, openMore }: ScreenProps) {
         </div>
       )}
 
+      {segments.length > 0 && (
+        <div className="donut-card">
+          <div className="donut-card-header">
+            <span className="eyebrow">어디에 썼나</span>
+            <span className="donut-card-total tabular">고정 {formatMan(cur.fixed)} · 변동 {formatMan(cur.variable)}</span>
+          </div>
+          <div className="donut-wrap">
+            <DonutChart
+              segments={segments}
+              hoveredIndex={hover}
+              onHoverChange={setHover}
+              centerLabel={hover !== null ? segments[hover].label : '지출'}
+              centerValue={formatMan(hover !== null ? segments[hover].value : cur.expense)}
+            />
+          </div>
+          <ul className="donut-legend">
+            {segments.map((s, i) => (
+              <li
+                key={s.label}
+                className={hover === i ? 'active' : hover !== null ? 'dimmed' : ''}
+                onMouseEnter={() => setHover(i)}
+                onMouseLeave={() => setHover(null)}
+              >
+                <span className="legend-dot" style={{ background: s.color }} />
+                <span className="legend-name">{s.label}</span>
+                <span className="legend-pct">{Math.round((s.value / cur.expense) * 100)}%</span>
+                <span className="legend-amount tabular">{formatKRWBare(s.value)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div className="section">
         <div className="dash-section-title">
           <h2 className="serif">최근 내역</h2>
@@ -286,6 +220,73 @@ export function Dashboard({ month, setMonth, goto, openMore }: ScreenProps) {
           </div>
         )}
       </div>
+
+      {(openLoans.length > 0 || cur.repayment > 0) && (
+        <button className="card loan-mini" onClick={() => goto('loans')}>
+          <div>
+            <span className="eyebrow">대출 상환 · 지출과 별도</span>
+            <div className="loan-mini-amount tabular">
+              ₩ {formatKRWBare(cur.repayment || loanDue.reduce((a, r) => a + r.amount, 0))}
+              {!cur.repayment && loanDue.length > 0 && <small> 예정</small>}
+            </div>
+            <div className="muted small" style={{ margin: 0 }}>
+              원금 {formatMan(cur.repayPrincipal || loanDue.reduce((a, r) => a + r.principal, 0))} · 이자{' '}
+              {formatMan(cur.repayInterest || loanDue.reduce((a, r) => a + r.interest, 0))}
+            </div>
+          </div>
+          <div style={{ textAlign: 'right' }}>
+            <span className="eyebrow">남은 대출</span>
+            <div className="tabular" style={{ fontWeight: 700 }}>{formatMan(loanBalance)}</div>
+            <ArrowRight size={14} />
+          </div>
+        </button>
+      )}
+
+      {upcoming.length > 0 && month === monthKey() && (
+        <div className="card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span className="eyebrow">다가오는 결제 · 통장에서 나갈 돈</span>
+            {openMore && cards.length > 0 && (
+              <button className="link-btn" onClick={() => openMore('cards')}>
+                카드 <ArrowRight size={14} />
+              </button>
+            )}
+          </div>
+          {upcoming.slice(0, 6).map((u, i) => (
+            <div key={i} className="cut-row">
+              <span className="muted" style={{ width: 48 }}>
+                {u.date.getMonth() + 1}/{u.date.getDate()}
+              </span>
+              <span className="cut-name">
+                {u.label}
+                <small className="muted"> · {u.kind === 'card' ? '카드값' : u.kind === 'loan' ? '대출' : '자동이체'}{u.detail ? ` · ${u.detail}` : ''}</small>
+              </span>
+              <b className="tabular">{formatMan(u.amount)}</b>
+            </div>
+          ))}
+          <div className="metric" style={{ marginTop: 6 }}>
+            <span>합계{instLeft > 0 ? ` · 남은 할부금 ${formatMan(instLeft)}` : ''}</span>
+            <strong>{formatMan(upcoming.reduce((a, u) => a + u.amount, 0))}원</strong>
+          </div>
+        </div>
+      )}
+
+      {insights.length > 0 && (
+        <div className="section">
+          <div className="dash-section-title">
+            <h2 className="serif">이번 달 피드백</h2>
+            <button className="link-btn" onClick={() => goto('feedback')}>
+              전체 보기 <ArrowRight size={14} />
+            </button>
+          </div>
+          <div className="insight-list">
+            {insights.slice(0, 3).map((i, k) => (
+              <InsightCard key={k} insight={i} />
+            ))}
+          </div>
+        </div>
+      )}
+
       {importing && <ExcelImportModal onClose={() => setImporting(false)} />}
     </div>
   );
