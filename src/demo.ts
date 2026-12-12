@@ -1,7 +1,7 @@
 // 개발용 데모 데이터: http://localhost:5173/?demo
 // 로그인·Supabase 없이 화면을 확인할 때만 쓴다. 운영 빌드에서는 쓰지 않는다.
 import { LedgerState } from './data';
-import { Budget, Member, Transaction } from './types';
+import { BaseRate, Budget, Loan, Member, Transaction } from './types';
 
 const HID = 'demo';
 const A = 'user-a';
@@ -78,9 +78,16 @@ function build(): Transaction[] {
       [12, '삼성화재', '보험·금융', '보험료', 210000],
       [15, '넷플릭스', '구독', 'OTT', 17000],
       [15, '쿠팡와우', '구독', '멤버십', 7890],
-      [20, '주택담보대출 이자', '보험·금융', '대출이자', 650000],
       [21, '유튜브 프리미엄', '구독', '음악', 14900],
     ];
+    // 주담대: 지난달은 알림으로 들어와 지출로 잡힌 상태(정리 대상), 그 전은 상환으로 기록된 상태
+    if (20 <= days && mo === 1)
+      add(new Date(y, m, 20, 8, 40), { amount: 1_540_000, merchant: '신한은행 대출', major: '보험·금융', minor: '대출이자', fixed: true });
+    else if (20 <= days)
+      add(new Date(y, m, 20, 8, 40), {
+        kind: 'repayment', amount: 1_540_000, merchant: '신한은행', major: '대출상환', minor: '주택담보대출', fixed: true,
+        loan_id: 'loan-1', principal_part: 437_000, interest_part: 1_103_000,
+      });
     for (const [d, merchant, major, minor, amount] of fixed) {
       if (d <= days) add(new Date(y, m, d, 8, 30), { amount, merchant, major, minor, fixed: true });
     }
@@ -99,6 +106,28 @@ function build(): Transaction[] {
   return out.sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
 }
 
+const loans: Loan[] = [
+  {
+    id: 'loan-1', household_id: HID, owner_user_id: null, name: '주택담보대출', lender: '신한은행',
+    principal: 300_000_000, start_date: '2024-03-20', term_months: 360, grace_months: 0, method: 'equal_payment',
+    pay_interval_months: 1, pay_day: 20, rate_type: 'variable', fixed_rate: 4.6, fixed_months: null,
+    base_index: 'cofix_new', spread: 1.42, reset_months: 6, closed: false, memo: '중도상환수수료 3년 1.2%',
+  },
+  {
+    id: 'loan-2', household_id: HID, owner_user_id: B, name: '사업자 운전자금', lender: '기업은행',
+    principal: 50_000_000, start_date: '2025-09-05', term_months: 60, grace_months: 12, method: 'equal_principal',
+    pay_interval_months: 3, pay_day: 0, rate_type: 'fixed', fixed_rate: 4.1, fixed_months: null,
+    base_index: null, spread: null, reset_months: null, closed: false, memo: null,
+  },
+];
+
+const baseRates: BaseRate[] = [
+  ['2023-12-15', 3.84], ['2024-03-15', 3.59], ['2024-06-17', 3.56], ['2024-09-19', 3.36],
+  ['2024-12-16', 3.35], ['2025-03-17', 3.08], ['2025-06-16', 2.82], ['2025-09-15', 2.52],
+  ['2025-12-15', 2.89], ['2026-03-16', 2.82], ['2026-06-15', 2.90], ['2026-09-15', 3.18],
+  ['2026-11-16', 3.62],
+].map(([d, r]) => ({ index_code: 'cofix_new', effective_date: d as string, ref_period: null, rate: r as number }));
+
 const budgets: Budget[] = [
   { household_id: HID, major: '식비', monthly_amount: 900_000 },
   { household_id: HID, major: '카페', monthly_amount: 100_000 },
@@ -111,6 +140,10 @@ export function demoLedger(): LedgerState {
     members,
     transactions: build(),
     budgets,
+    loans,
+    overrides: [],
+    prepayments: [],
+    baseRates,
     status: 'synced',
     loaded: true,
     userId: A,

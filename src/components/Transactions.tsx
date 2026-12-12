@@ -14,11 +14,14 @@ export function TxRow({ t, onClick }: { t: Transaction; onClick?: () => void }) 
   const { members } = useLedger();
   const owner = members.find((m) => m.user_id === t.owner_user_id);
   const SrcIcon = SOURCE_ICON[t.source];
-  const sign = t.kind === 'income' ? '+' : t.kind === 'expense' ? '−' : '';
+  const sign = t.kind === 'income' ? '+' : t.kind === 'expense' || t.kind === 'repayment' ? '−' : '';
   return (
     <div className="list-item" onClick={onClick} style={{ cursor: onClick ? 'pointer' : undefined }}>
-      <span className="cat-dot" style={{ background: t.kind === 'income' ? 'var(--pos)' : colorOf(t.major) }}>
-        {t.major.slice(0, 1)}
+      <span
+        className="cat-dot"
+        style={{ background: t.kind === 'income' ? 'var(--pos)' : t.kind === 'repayment' ? '#4A6A8A' : colorOf(t.major) }}
+      >
+        {t.kind === 'repayment' ? '대' : t.major.slice(0, 1)}
       </span>
       <div className="item-main">
         <div className="item-title">
@@ -26,8 +29,9 @@ export function TxRow({ t, onClick }: { t: Transaction; onClick?: () => void }) 
           {t.fixed && <span className="badge">고정</span>}
         </div>
         <div className="item-meta">
-          {t.major}
-          {t.minor ? ` · ${t.minor}` : ''} · {formatTime(t.occurred_at)}
+          {t.kind === 'repayment'
+            ? `대출상환 · 원금 ${formatKRWBare(t.principal_part ?? 0)} · 이자 ${formatKRWBare(t.interest_part ?? 0)}`
+            : `${t.major}${t.minor ? ` · ${t.minor}` : ''} · ${formatTime(t.occurred_at)}`}
           {owner && (
             <span className="owner-chip" style={{ color: owner.color }}>
               {owner.display_name}
@@ -36,7 +40,7 @@ export function TxRow({ t, onClick }: { t: Transaction; onClick?: () => void }) 
           <SrcIcon size={11} style={{ marginLeft: 4, opacity: 0.5 }} />
         </div>
       </div>
-      <div className={`item-amount tabular ${t.kind === 'income' ? 'pos' : t.kind === 'transfer' ? 'muted' : ''}`}>
+      <div className={`item-amount tabular ${t.kind === 'income' ? 'pos' : t.kind === 'transfer' || t.kind === 'repayment' ? 'muted' : ''}`}>
         {sign}
         {formatKRWBare(t.amount)}
       </div>
@@ -44,7 +48,7 @@ export function TxRow({ t, onClick }: { t: Transaction; onClick?: () => void }) 
   );
 }
 
-type Filter = 'all' | 'expense' | 'income' | 'mine' | 'partner' | 'unclassified';
+type Filter = 'all' | 'expense' | 'income' | 'repayment' | 'mine' | 'partner' | 'unclassified';
 
 export function Transactions({ month, setMonth }: ScreenProps) {
   const { transactions, userId } = useLedger();
@@ -59,6 +63,7 @@ export function Transactions({ month, setMonth }: ScreenProps) {
       if (txMonth(t.occurred_at) !== month) return false;
       if (filter === 'expense' && t.kind !== 'expense') return false;
       if (filter === 'income' && t.kind !== 'income') return false;
+      if (filter === 'repayment' && t.kind !== 'repayment') return false;
       if (filter === 'mine' && t.owner_user_id !== userId) return false;
       if (filter === 'partner' && t.owner_user_id === userId) return false;
       if (filter === 'unclassified' && t.major !== '미분류') return false;
@@ -104,6 +109,7 @@ export function Transactions({ month, setMonth }: ScreenProps) {
             ['all', '전체'],
             ['expense', '지출'],
             ['income', '수입'],
+            ['repayment', '대출상환'],
             ['mine', '내 것'],
             ['partner', '배우자'],
             ['unclassified', '미분류'],

@@ -98,8 +98,9 @@ export function Flow({ month, setMonth }: ScreenProps) {
     const nodes: Node[] = [];
     const links: Link[] = [];
     const income = cur.income;
-    const deficit = Math.max(0, cur.expense - income);
-    const saved = Math.max(0, income - cur.expense);
+    const outflow = cur.expense + cur.repayment;
+    const deficit = Math.max(0, outflow - income);
+    const saved = Math.max(0, income - outflow);
 
     if (income > 0) nodes.push({ id: 'income', label: '수입', value: income, color: 'var(--pos)', col: 0 });
     if (deficit > 0) nodes.push({ id: 'deficit', label: '모아둔 돈', value: deficit, color: 'var(--neg)', col: 0 });
@@ -107,6 +108,7 @@ export function Flow({ month, setMonth }: ScreenProps) {
     const mids: [string, string, number, string][] = [
       ['fixed', '고정비', cur.fixed, 'var(--ink-muted)'],
       ['variable', '변동비', cur.variable, 'var(--accent)'],
+      ['repay', '대출 상환', cur.repayment, '#4A6A8A'],
       ['saved', '남은 돈', saved, 'var(--pos)'],
     ];
     const sources = nodes.map((n) => ({ id: n.id, left: n.value }));
@@ -155,14 +157,24 @@ export function Flow({ month, setMonth }: ScreenProps) {
       if (s.fixed > 0) links.push({ from: 'fixed', to: `c:${m}`, value: s.fixed, color: colorOf(m) });
       if (s.variable > 0) links.push({ from: 'variable', to: `c:${m}`, value: s.variable, color: colorOf(m) });
     }
+    // 대출 상환 → 원금(빚 줄임) / 이자
+    if (cur.repayPrincipal > 0) {
+      nodes.push({ id: 'r:principal', label: '원금 상환', value: cur.repayPrincipal, color: '#4A6A8A', col: 2 });
+      links.push({ from: 'repay', to: 'r:principal', value: cur.repayPrincipal, color: '#4A6A8A' });
+    }
+    if (cur.repayInterest > 0) {
+      nodes.push({ id: 'r:interest', label: '대출 이자', value: cur.repayInterest, color: '#8AA4C0', col: 2 });
+      links.push({ from: 'repay', to: 'r:interest', value: cur.repayInterest, color: '#8AA4C0' });
+    }
     // 오른쪽 열 순서: 고정비에서 오는 것 먼저
-    const right = nodes.filter((n) => n.col === 2);
+    const right = nodes.filter((n) => n.col === 2 && !n.id.startsWith('r:'));
+    const repayNodes = nodes.filter((n) => n.id.startsWith('r:'));
     right.sort((a, b) => {
       const af = split.get(a.label)?.fixed ?? 0;
       const bf = split.get(b.label)?.fixed ?? 0;
       return bf / b.value - af / a.value || b.value - a.value;
     });
-    return { nodes: [...nodes.filter((n) => n.col !== 2), ...right], links };
+    return { nodes: [...nodes.filter((n) => n.col !== 2), ...right, ...repayNodes], links };
   }, [cur, transactions, month]);
 
   // 최근 6개월 추이
@@ -186,7 +198,7 @@ export function Flow({ month, setMonth }: ScreenProps) {
 
       <div className="card">
         <span className="eyebrow">들어온 돈 → 나간 돈</span>
-        {cur.expense === 0 && cur.income === 0 ? (
+        {cur.expense === 0 && cur.income === 0 && cur.repayment === 0 ? (
           <div className="empty">이 달의 내역이 없어요.</div>
         ) : (
           <>
@@ -195,7 +207,7 @@ export function Flow({ month, setMonth }: ScreenProps) {
               {cur.income > 0
                 ? `수입 ${formatMan(cur.income)}원 중 고정비 ${Math.round((cur.fixed / cur.income) * 100)}%, 변동비 ${Math.round(
                     (cur.variable / cur.income) * 100,
-                  )}%${cur.net >= 0 ? `, 남은 돈 ${Math.round((cur.net / cur.income) * 100)}%` : ''}.`
+                  )}%${cur.repayment ? `, 대출 상환 ${Math.round((cur.repayment / cur.income) * 100)}%(원금 ${formatMan(cur.repayPrincipal)} · 이자 ${formatMan(cur.repayInterest)})` : ''}${cur.net >= 0 ? `, 남은 돈 ${Math.round((cur.net / cur.income) * 100)}%` : ''}.`
                 : '이 달에 기록된 수입이 없어요. 급여 입금 알림이 오거나 직접 입력하면 흐름이 완성돼요.'}
             </p>
           </>
