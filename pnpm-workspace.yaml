@@ -1,0 +1,6 @@
+﻿onlyBuiltDependencies:
+  - esbuild
+  - supabase
+allowBuilds:
+  esbuild: true
+  supabase: true

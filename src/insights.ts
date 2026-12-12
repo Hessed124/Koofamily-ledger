@@ -1,0 +1,306 @@
+// 월간 분석과 피드백. "돈이 어디로 흘렀나"를 보여주고 줄일 곳을 짚어준다.
+import { EXPENSE_GROUPS, groupOf } from '../supabase/functions/_shared/categories.ts';
+import { Budget, Member, Transaction } from './types';
+import { MonthKey, daysInMonth, formatMan, shiftMonth, txMonth } from './utils';
+
+export interface MonthSummary {
+  month: MonthKey;
+  income: number;
+  expense: number;
+  fixed: number;
+  variable: number;
+  net: number;
+  byMajor: Map<string, number>;
+  /** 대분류별 변동비(고정비 제외) */
+  byMajorVariable: Map<string, number>;
+  byMember: Map<string, number>;
+  byMerchant: Map<string, { amount: number; count: number; major: string }>;
+  count: number;
+}
+
+export function summarize(txs: Transaction[], month: MonthKey): MonthSummary {
+  const s: MonthSummary = {
+    month,
+    income: 0,
+    expense: 0,
+    fixed: 0,
+    variable: 0,
+    net: 0,
+    byMajor: new Map(),
+    byMajorVariable: new Map(),
+    byMember: new Map(),
+    byMerchant: new Map(),
+    count: 0,
+  };
+  for (const t of txs) {
+    if (txMonth(t.occurred_at) !== month) continue;
+    if (t.kind === 'income') {
+      s.income += t.amount;
+    } else if (t.kind === 'expense') {
+      s.count++;
+      s.expense += t.amount;
+      if (t.fixed) s.fixed += t.amount;
+      else {
+        s.variable += t.amount;
+        s.byMajorVariable.set(t.major, (s.byMajorVariable.get(t.major) ?? 0) + t.amount);
+      }
+      s.byMajor.set(t.major, (s.byMajor.get(t.major) ?? 0) + t.amount);
+      const owner = t.owner_user_id ?? 'unknown';
+      s.byMember.set(owner, (s.byMember.get(owner) ?? 0) + t.amount);
+      const key = t.merchant || '(가맹점 없음)';
+      const cur = s.byMerchant.get(key) ?? { amount: 0, count: 0, major: t.major };
+      cur.amount += t.amount;
+      cur.count++;
+      s.byMerchant.set(key, cur);
+    }
+  }
+  s.net = s.income - s.expense;
+  return s;
+}
+
+export function sortedEntries(m: Map<string, number>): [string, number][] {
+  return [...m.entries()].sort((a, b) => b[1] - a[1]);
+}
+
+export type InsightTone = 'warn' | 'good' | 'info' | 'tip';
+
+export interface Insight {
+  tone: InsightTone;
+  title: string;
+  body: string;
+  /** 한 달에 아낄 수 있는 추정액 */
+  saving?: number;
+}
+
+/** 직전 3개월 평균 (데이터 있는 달만) */
+function avgPrev(txs: Transaction[], month: MonthKey, pick: (s: MonthSummary) => number): number | null {
+  const vals: number[] = [];
+  for (let i = 1; i <= 3; i++) {
+    const s = summarize(txs, shiftMonth(month, -i));
+    if (s.count > 0) vals.push(pick(s));
+  }
+  if (vals.length === 0) return null;
+  return vals.reduce((a, b) => a + b, 0) / vals.length;
+}
+
+export function buildInsights(
+  txs: Transaction[],
+  month: MonthKey,
+  budgets: Budget[],
+  members: Member[],
+  today: Date = new Date(),
+): Insight[] {
+  const out: Insight[] = [];
+  const cur = summarize(txs, month);
+  if (cur.count === 0 && cur.income === 0) return out;
+
+  const isCurrent = month === `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+  const dim = daysInMonth(month);
+  const elapsed = isCurrent ? Math.max(1, today.getDate()) : dim;
+  const progress = elapsed / dim;
+
+  // 1) 월말 예상 지출 (진행 중인 달)
+  if (isCurrent && elapsed < dim) {
+    const projected = cur.fixed + (cur.variable / elapsed) * dim;
+    const prevAvg = avgPrev(txs, month, (s) => s.expense);
+    out.push({
+      tone: prevAvg && projected > prevAvg * 1.1 ? 'warn' : 'info',
+      title: `이 속도면 월말 지출 약 ${formatMan(projected)}원`,
+      body: prevAvg
+        ? `최근 3개월 평균은 ${formatMan(prevAvg)}원이에요. ${
+            projected > prevAvg ? `${formatMan(projected - prevAvg)}원 더 쓰는 흐름이에요.` : '평소보다 덜 쓰는 중이에요. 👍'
+          }`
+        : `${elapsed}일 동안 변동지출 ${formatMan(cur.variable)}원을 썼어요.`,
+    });
+  }
+
+  // 2) 카테고리별 급증 — 평소 대비
+  for (const [major, amount] of sortedEntries(cur.byMajor)) {
+    if (major === '미분류') continue;
+    const prev = avgPrev(txs, month, (s) => s.byMajor.get(major) ?? 0);
+    if (!prev || prev < 30_000) continue;
+    // 진행 중인 달은 변동비만 월 환산 (고정비는 이미 한 번 나간 금액 그대로)
+    if (isCurrent && (elapsed < 7 || groupOf(major).fixed)) continue;
+    const varPart = cur.byMajorVariable.get(major) ?? 0;
+    const comparable = isCurrent ? amount - varPart + varPart / progress : amount;
+    const ratio = comparable / prev;
+    if (ratio >= 1.3 && comparable - prev >= 50_000) {
+      out.push({
+        tone: 'warn',
+        title: `${major} ${Math.round((ratio - 1) * 100)}% 증가`,
+        body: `평소 한 달 ${formatMan(prev)}원인데 이번 달은 ${isCurrent ? '이 속도면 ' : ''}${formatMan(comparable)}원이에요.`,
+        saving: Math.round(comparable - prev),
+      });
+    } else if (ratio <= 0.7 && prev - comparable >= 50_000) {
+      out.push({
+        tone: 'good',
+        title: `${major} ${Math.round((1 - ratio) * 100)}% 줄었어요`,
+        body: `평소 ${formatMan(prev)}원 → 이번 달 ${formatMan(comparable)}원. 잘하고 있어요!`,
+      });
+    }
+  }
+
+  // 3) 예산 초과/임박
+  for (const b of budgets) {
+    const spent = cur.byMajor.get(b.major) ?? 0;
+    const pct = spent / b.monthly_amount;
+    if (pct >= 1) {
+      out.push({
+        tone: 'warn',
+        title: `${b.major} 예산 초과`,
+        body: `예산 ${formatMan(b.monthly_amount)}원 중 ${formatMan(spent)}원 사용 (${Math.round(pct * 100)}%).`,
+        saving: spent - b.monthly_amount,
+      });
+    } else if (isCurrent && pct > progress + 0.15 && pct >= 0.6) {
+      out.push({
+        tone: 'warn',
+        title: `${b.major} 예산 ${Math.round(pct * 100)}% 사용`,
+        body: `한 달의 ${Math.round(progress * 100)}%가 지났는데 예산은 ${Math.round(pct * 100)}%를 썼어요. 남은 ${formatMan(
+          b.monthly_amount - spent,
+        )}원으로 ${dim - elapsed}일을 버텨야 해요.`,
+      });
+    }
+  }
+
+  // 4) 자주 가는 곳 — 작은 지출이 쌓이는 곳
+  const frequent = [...cur.byMerchant.entries()]
+    .filter(([, v]) => v.count >= 5 && v.amount / v.count < 20_000)
+    .sort((a, b) => b[1].amount - a[1].amount)
+    .slice(0, 2);
+  for (const [name, v] of frequent) {
+    out.push({
+      tone: 'tip',
+      title: `${name} ${v.count}번 · ${formatMan(v.amount)}원`,
+      body: `한 번에 ${formatMan(Math.round(v.amount / v.count))}원씩이지만 쌓이면 커요. 절반만 줄여도 한 달 ${formatMan(
+        Math.round(v.amount / 2),
+      )}원이에요.`,
+      saving: Math.round(v.amount / 2),
+    });
+  }
+
+  // 5) 배달·외식 비중
+  const food = cur.byMajor.get('식비') ?? 0;
+  if (food > 0) {
+    const delivery = txs
+      .filter((t) => t.kind === 'expense' && txMonth(t.occurred_at) === month && t.minor === '배달')
+      .reduce((a, t) => a + t.amount, 0);
+    if (delivery / food >= 0.35 && delivery >= 100_000) {
+      out.push({
+        tone: 'tip',
+        title: `식비의 ${Math.round((delivery / food) * 100)}%가 배달`,
+        body: `배달 ${formatMan(delivery)}원. 주 1~2회만 장보기로 바꿔도 배달비·최소주문금액이 크게 줄어요.`,
+        saving: Math.round(delivery * 0.3),
+      });
+    }
+  }
+
+  // 6) 구독 점검 — 매달 같은 금액이 빠져나가는 가맹점
+  const subs = detectSubscriptions(txs, month);
+  if (subs.length > 0) {
+    const total = subs.reduce((a, s) => a + s.amount, 0);
+    out.push({
+      tone: 'info',
+      title: `정기결제 ${subs.length}개 · 매달 ${formatMan(total)}원`,
+      body: `${subs
+        .slice(0, 5)
+        .map((s) => `${s.merchant} ${formatMan(s.amount)}원`)
+        .join(', ')}${subs.length > 5 ? ' 외' : ''}. 안 쓰는 게 있는지 한 번 확인해 보세요.`,
+    });
+  }
+
+  // 7) 고정비 비율
+  if (cur.income > 0 && cur.fixed / cur.income >= 0.5) {
+    out.push({
+      tone: 'warn',
+      title: `고정비가 수입의 ${Math.round((cur.fixed / cur.income) * 100)}%`,
+      body: '고정비가 수입의 절반을 넘으면 저축 여력이 거의 없어요. 통신·보험·구독부터 다시 비교해 보세요.',
+    });
+  }
+
+  // 8) 저축률
+  if (cur.income > 0 && (!isCurrent || elapsed >= 25)) {
+    const rate = cur.net / cur.income;
+    out.push({
+      tone: rate >= 0.2 ? 'good' : rate >= 0 ? 'info' : 'warn',
+      title: rate >= 0 ? `저축률 ${Math.round(rate * 100)}%` : `${formatMan(-cur.net)}원 적자`,
+      body:
+        rate >= 0.2
+          ? `수입 ${formatMan(cur.income)}원 중 ${formatMan(cur.net)}원이 남았어요.`
+          : rate >= 0
+            ? `남은 돈 ${formatMan(cur.net)}원. 목표 저축률 20%까지 ${formatMan(cur.income * 0.2 - cur.net)}원 남았어요.`
+            : '쓴 돈이 들어온 돈보다 많아요. 아래 "줄이면 좋은 곳"부터 확인해 주세요.',
+    });
+  }
+
+  // 9) 부부 지출 비중 (참고)
+  if (members.length >= 2 && cur.expense > 0) {
+    const parts = members
+      .map((m) => ({ name: m.display_name, v: cur.byMember.get(m.user_id) ?? 0 }))
+      .filter((p) => p.v > 0);
+    if (parts.length >= 2) {
+      out.push({
+        tone: 'info',
+        title: '누가 얼마나 썼나',
+        body: parts.map((p) => `${p.name} ${formatMan(p.v)}원 (${Math.round((p.v / cur.expense) * 100)}%)`).join(' · '),
+      });
+    }
+  }
+
+  // 10) 미분류 정리 요청
+  const unc = cur.byMajor.get('미분류') ?? 0;
+  if (unc > 0 && unc / cur.expense >= 0.1) {
+    out.push({
+      tone: 'tip',
+      title: `미분류 ${formatMan(unc)}원`,
+      body: '내역 탭에서 카테고리를 정해 주면 같은 가맹점은 다음부터 자동으로 분류돼요.',
+    });
+  }
+
+  const order: Record<InsightTone, number> = { warn: 0, tip: 1, info: 2, good: 3 };
+  return out.sort((a, b) => order[a.tone] - order[b.tone]);
+}
+
+export interface Subscription {
+  merchant: string;
+  amount: number;
+  months: number;
+}
+
+/** 최근 3개월 중 2개월 이상, 같은 가맹점·비슷한 금액(±10%)이 나간 것 */
+export function detectSubscriptions(txs: Transaction[], month: MonthKey): Subscription[] {
+  const months = [month, shiftMonth(month, -1), shiftMonth(month, -2)];
+  const map = new Map<string, Map<MonthKey, number[]>>();
+  for (const t of txs) {
+    if (t.kind !== 'expense' || !t.merchant) continue;
+    const mk = txMonth(t.occurred_at);
+    if (!months.includes(mk)) continue;
+    if (!map.has(t.merchant)) map.set(t.merchant, new Map());
+    const mm = map.get(t.merchant)!;
+    mm.set(mk, [...(mm.get(mk) ?? []), t.amount]);
+  }
+  const out: Subscription[] = [];
+  for (const [merchant, mm] of map) {
+    if (mm.size < 2) continue;
+    // 한 달에 한 번씩만 나간 경우
+    if ([...mm.values()].some((v) => v.length > 1)) continue;
+    const amounts = [...mm.values()].map((v) => v[0]);
+    const avg = amounts.reduce((a, b) => a + b, 0) / amounts.length;
+    if (amounts.every((a) => Math.abs(a - avg) / avg <= 0.1)) {
+      out.push({ merchant, amount: Math.round(amounts[0]), months: mm.size });
+    }
+  }
+  return out.sort((a, b) => b.amount - a.amount);
+}
+
+/** 줄이면 좋은 곳: 변동지출 대분류 중 평소보다 많이 쓴 순 */
+export function cutCandidates(txs: Transaction[], month: MonthKey): { major: string; amount: number; over: number }[] {
+  const cur = summarize(txs, month);
+  const fixedMajors = new Set(EXPENSE_GROUPS.filter((g) => g.fixed).map((g) => g.major));
+  return sortedEntries(cur.byMajor)
+    .filter(([m]) => !fixedMajors.has(m) && m !== '미분류')
+    .map(([major, amount]) => {
+      const prev = avgPrev(txs, month, (s) => s.byMajor.get(major) ?? 0) ?? amount;
+      return { major, amount, over: amount - prev };
+    })
+    .slice(0, 5);
+}

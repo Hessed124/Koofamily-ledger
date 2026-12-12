@@ -1,0 +1,153 @@
+// 뱅크샐러드 "엑셀 내보내기" 파일 → 거래 목록.
+// 시트 이름·열 순서가 바뀌어도 동작하도록 머리글(날짜/금액/내용 …)로 열을 찾는다.
+import * as XLSX from 'xlsx';
+import { categorize, groupOf, mapBanksaladCategory } from '../../supabase/functions/_shared/categories.ts';
+import { Kind, Transaction } from '../types';
+
+export interface ImportRow {
+  occurred_at: string;
+  kind: Kind;
+  amount: number;
+  merchant: string;
+  major: string;
+  minor: string | null;
+  method: string | null;
+  memo: string | null;
+  fixed: boolean;
+  dedupe_key: string;
+  /** 이미 있는 내역(알림으로 들어온 것 포함)과 겹치는지 */
+  duplicate: boolean;
+}
+
+const HEADERS = {
+  date: ['날짜', '거래일', '일자', '거래일시'],
+  time: ['시간', '거래시간'],
+  type: ['타입', '구분', '유형'],
+  major: ['대분류', '카테고리'],
+  minor: ['소분류'],
+  content: ['내용', '거래처', '가맹점', '사용처', '적요'],
+  amount: ['금액', '거래금액'],
+  method: ['결제수단', '자산', '계좌', '카드'],
+  memo: ['메모'],
+};
+
+function findCol(header: string[], names: string[]): number {
+  return header.findIndex((h) => names.some((n) => h.replace(/\s/g, '') === n));
+}
+
+function toDate(dateCell: unknown, timeCell: unknown): Date | null {
+  let d: Date | null = null;
+  if (dateCell instanceof Date) d = new Date(dateCell);
+  else if (typeof dateCell === 'number') {
+    const p = XLSX.SSF.parse_date_code(dateCell);
+    d = new Date(p.y, p.m - 1, p.d, p.H, p.M, Math.floor(p.S));
+  } else if (typeof dateCell === 'string') {
+    const m = dateCell.match(/(\d{4})[-./년\s]+(\d{1,2})[-./월\s]+(\d{1,2})(?:\D+(\d{1,2}):(\d{2}))?/);
+    if (m) d = new Date(+m[1], +m[2] - 1, +m[3], m[4] ? +m[4] : 0, m[5] ? +m[5] : 0);
+  }
+  if (!d || isNaN(d.getTime())) return null;
+
+  if (timeCell instanceof Date) {
+    d.setHours(timeCell.getHours(), timeCell.getMinutes(), timeCell.getSeconds());
+  } else if (typeof timeCell === 'number') {
+    const secs = Math.round((timeCell % 1) * 86400);
+    d.setHours(Math.floor(secs / 3600), Math.floor((secs % 3600) / 60), secs % 60);
+  } else if (typeof timeCell === 'string') {
+    const t = timeCell.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+    if (t) d.setHours(+t[1], +t[2], t[3] ? +t[3] : 0);
+  }
+  return d;
+}
+
+export async function parseBanksaladFile(
+  file: File,
+  ownerId: string,
+  existing: Transaction[],
+  rules: Map<string, { major: string; minor: string | null; fixed: boolean }>,
+): Promise<ImportRow[]> {
+  const buf = await file.arrayBuffer();
+  let wb: XLSX.WorkBook;
+  try {
+    wb = XLSX.read(buf, { type: 'array', cellDates: true });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/password|encrypt/i.test(msg)) {
+      throw new Error('비밀번호가 걸린 파일이에요. 엑셀에서 열어 비밀번호를 풀고 다시 저장한 뒤 올려 주세요.');
+    }
+    throw e;
+  }
+
+  // 머리글에 날짜와 금액이 있는 시트·행을 찾는다 (뱅크샐러드는 "가계부 내역" 시트)
+  for (const name of wb.SheetNames) {
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: true, defval: '' });
+    const hi = rows.findIndex(
+      (r) => findCol(r.map(String), HEADERS.date) >= 0 && findCol(r.map(String), HEADERS.amount) >= 0,
+    );
+    if (hi < 0) continue;
+    const header = rows[hi].map(String);
+    const col = Object.fromEntries(Object.entries(HEADERS).map(([k, v]) => [k, findCol(header, v)])) as Record<
+      keyof typeof HEADERS,
+      number
+    >;
+
+    const out: ImportRow[] = [];
+    for (const r of rows.slice(hi + 1)) {
+      const date = toDate(r[col.date], col.time >= 0 ? r[col.time] : undefined);
+      const rawAmount = Number(String(r[col.amount]).replace(/[^0-9.-]/g, ''));
+      if (!date || !rawAmount) continue;
+
+      const type = col.type >= 0 ? String(r[col.type]) : '';
+      const kind: Kind = /이체/.test(type) ? 'transfer' : /수입/.test(type) || (!type && rawAmount > 0) ? 'income' : 'expense';
+      const amount = Math.abs(Math.round(rawAmount));
+      const merchant = col.content >= 0 ? String(r[col.content]).trim() : '';
+      const bsMajor = col.major >= 0 ? String(r[col.major]).trim() : '';
+      const bsMinor = col.minor >= 0 ? String(r[col.minor]).trim() : '';
+
+      let major = '미분류';
+      let minor: string | null = null;
+      let fixed = false;
+      if (kind === 'expense') {
+        const rule = rules.get(merchant);
+        if (rule) {
+          ({ major, minor, fixed } = rule);
+        } else {
+          const kw = categorize(merchant);
+          const mapped = mapBanksaladCategory(bsMajor, bsMinor);
+          major = kw.major !== '미분류' ? kw.major : mapped ?? '미분류';
+          minor = kw.major !== '미분류' ? kw.minor ?? null : null;
+          fixed = kw.major !== '미분류' ? kw.fixed : !!groupOf(major).fixed;
+        }
+      } else if (kind === 'income') {
+        major = /급여|월급|상여/.test(`${bsMajor}${bsMinor}${merchant}`) ? '급여' : '기타수입';
+      } else {
+        major = '이체';
+      }
+
+      const iso = date.toISOString();
+      const t = date.getTime();
+      const duplicate = existing.some(
+        (e) =>
+          e.owner_user_id === ownerId &&
+          e.amount === amount &&
+          e.kind === kind &&
+          Math.abs(new Date(e.occurred_at).getTime() - t) <= 10 * 60_000,
+      );
+
+      out.push({
+        occurred_at: iso,
+        kind,
+        amount,
+        merchant,
+        major,
+        minor,
+        method: col.method >= 0 ? String(r[col.method]).trim() || null : null,
+        memo: col.memo >= 0 ? String(r[col.memo]).trim() || null : null,
+        fixed,
+        dedupe_key: `bs:${ownerId}:${iso}:${kind}:${amount}:${merchant.replace(/\s+/g, '')}`,
+        duplicate,
+      });
+    }
+    return out;
+  }
+  throw new Error('뱅크샐러드 가계부 내역 시트를 찾지 못했어요. (날짜·금액 열이 있는 시트가 필요해요)');
+}

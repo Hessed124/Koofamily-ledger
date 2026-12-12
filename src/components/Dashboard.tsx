@@ -1,0 +1,180 @@
+import { useMemo, useState } from 'react';
+import { ArrowRight } from 'lucide-react';
+import { useLedger } from '../data';
+import { buildInsights, sortedEntries, summarize } from '../insights';
+import { colorOf } from '../../supabase/functions/_shared/categories.ts';
+import { formatKRWBare, formatMan, monthKey, shiftMonth, txMonth } from '../utils';
+import { DonutChart } from './DonutChart';
+import { MonthNav, ScreenProps } from './MonthNav';
+import { InsightCard } from './Feedback';
+import { TxRow } from './Transactions';
+
+export function Dashboard({ month, setMonth, goto }: ScreenProps) {
+  const { transactions, budgets, members } = useLedger();
+  const [hover, setHover] = useState<number | null>(null);
+
+  const cur = useMemo(() => summarize(transactions, month), [transactions, month]);
+  // 진행 중인 달은 지난달 "같은 날짜까지"와 비교
+  const prev = useMemo(() => {
+    const isNow = month === monthKey();
+    const cutDay = new Date().getDate();
+    const subset = isNow ? transactions.filter((t) => new Date(t.occurred_at).getDate() <= cutDay) : transactions;
+    return summarize(subset, shiftMonth(month, -1));
+  }, [transactions, month]);
+  const insights = useMemo(
+    () => buildInsights(transactions, month, budgets, members),
+    [transactions, month, budgets, members],
+  );
+
+  const segments = sortedEntries(cur.byMajor).map(([label, value]) => ({ label, value, color: colorOf(label) }));
+  const deltaPct = prev.expense > 0 ? Math.round(((cur.expense - prev.expense) / prev.expense) * 100) : null;
+  const recent = transactions.filter((t) => txMonth(t.occurred_at) === month).slice(0, 5);
+
+  return (
+    <div className="screen">
+      <div className="dash-hero">
+        <MonthNav month={month} setMonth={setMonth} />
+        <span className="dash-net-label">이번 달 쓴 돈 · Spent</span>
+        <h1 className="dash-net">
+          <span className="currency-mark">₩</span>
+          {formatKRWBare(cur.expense)}
+        </h1>
+        {deltaPct !== null && (
+          <div className="dash-delta">
+            {month === monthKey() ? '지난달 같은 날보다' : '지난달보다'}{' '}
+            <span className={`dash-delta-value ${deltaPct > 0 ? 'neg' : ''}`}>
+              {deltaPct > 0 ? '▲' : '▼'} {Math.abs(deltaPct)}%
+            </span>
+          </div>
+        )}
+      </div>
+
+      <div className="dash-split">
+        <div className="dash-split-cell">
+          <span className="eyebrow" style={{ color: 'var(--pos)' }}>들어온 돈</span>
+          <span className="dash-split-amount">₩ {formatKRWBare(cur.income)}</span>
+        </div>
+        <div className="dash-split-divider" />
+        <div className="dash-split-cell right">
+          <span className="eyebrow">남은 돈</span>
+          <span className="dash-split-amount" style={{ color: cur.net < 0 ? 'var(--neg)' : 'var(--pos)' }}>
+            {cur.net < 0 ? '−' : ''}₩ {formatKRWBare(Math.abs(cur.net))}
+          </span>
+        </div>
+      </div>
+
+      {insights.length > 0 && (
+        <div className="section">
+          <div className="dash-section-title">
+            <h2 className="serif">이번 달 피드백</h2>
+            <button className="link-btn" onClick={() => goto('feedback')}>
+              전체 보기 <ArrowRight size={14} />
+            </button>
+          </div>
+          <div className="insight-list">
+            {insights.slice(0, 3).map((i, k) => (
+              <InsightCard key={k} insight={i} />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {segments.length > 0 && (
+        <div className="donut-card">
+          <div className="donut-card-header">
+            <span className="eyebrow">어디에 썼나</span>
+            <span className="donut-card-total tabular">고정 {formatMan(cur.fixed)} · 변동 {formatMan(cur.variable)}</span>
+          </div>
+          <div className="donut-wrap">
+            <DonutChart
+              segments={segments}
+              hoveredIndex={hover}
+              onHoverChange={setHover}
+              centerLabel={hover !== null ? segments[hover].label : '지출'}
+              centerValue={formatMan(hover !== null ? segments[hover].value : cur.expense)}
+            />
+          </div>
+          <ul className="donut-legend">
+            {segments.map((s, i) => (
+              <li
+                key={s.label}
+                className={hover === i ? 'active' : hover !== null ? 'dimmed' : ''}
+                onMouseEnter={() => setHover(i)}
+                onMouseLeave={() => setHover(null)}
+              >
+                <span className="legend-dot" style={{ background: s.color }} />
+                <span className="legend-name">{s.label}</span>
+                <span className="legend-pct">{Math.round((s.value / cur.expense) * 100)}%</span>
+                <span className="legend-amount tabular">{formatKRWBare(s.value)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {budgets.length > 0 && (
+        <div className="card">
+          <span className="eyebrow">예산</span>
+          {budgets.map((b) => {
+            const spent = cur.byMajor.get(b.major) ?? 0;
+            const pct = Math.min(1, spent / b.monthly_amount);
+            return (
+              <div key={b.major} className="bar-row budget-row">
+                <span>{b.major}</span>
+                <div className="bar">
+                  <div
+                    className="bar-fill"
+                    style={{ width: `${pct * 100}%`, background: spent > b.monthly_amount ? 'var(--neg)' : colorOf(b.major) }}
+                  />
+                </div>
+                <span className="bar-value tabular">
+                  {formatMan(spent)} / {formatMan(b.monthly_amount)}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {members.length > 1 && cur.expense > 0 && (
+        <div className="card">
+          <span className="eyebrow">누가 썼나</span>
+          {members.map((m) => {
+            const v = cur.byMember.get(m.user_id) ?? 0;
+            return (
+              <div key={m.user_id} className="bar-row budget-row">
+                <span>{m.display_name}</span>
+                <div className="bar">
+                  <div className="bar-fill" style={{ width: `${(v / cur.expense) * 100}%`, background: m.color }} />
+                </div>
+                <span className="bar-value tabular">{formatMan(v)}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="section">
+        <div className="dash-section-title">
+          <h2 className="serif">최근 내역</h2>
+          <button className="link-btn" onClick={() => goto('transactions')}>
+            전체 보기 <ArrowRight size={14} />
+          </button>
+        </div>
+        {recent.length === 0 ? (
+          <div className="empty">
+            아직 내역이 없어요.
+            <br />
+            설정에서 알림 연동을 켜거나 뱅크샐러드 엑셀을 가져와 주세요.
+          </div>
+        ) : (
+          <div className="list">
+            {recent.map((t) => (
+              <TxRow key={t.id} t={t} />
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

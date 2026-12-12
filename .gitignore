@@ -1,0 +1,19 @@
+node_modules
+dist
+dist-ssr
+*.local
+.DS_Store
+.vscode
+.idea
+dev-dist
+*.tsbuildinfo
+vite.config.js
+vite.config.d.ts
+
+# Local environment
+.env.local
+
+
+# Supabase CLI
+supabase/.temp
+supabase/.branches

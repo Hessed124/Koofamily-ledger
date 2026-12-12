@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#C45A3A"/>
+  <!-- House silhouette with door cutout -->
+  <path
+    d="M 256 116 L 412 248 L 412 408 Q 412 416 404 416 L 300 416 L 300 322 Q 300 314 292 314 L 220 314 Q 212 314 212 322 L 212 416 L 108 416 Q 100 416 100 408 L 100 248 Z"
+    fill="#F5EFE6"
+  />
+  <!-- Small chimney accent -->
+  <rect x="334" y="148" width="32" height="60" rx="4" fill="#F5EFE6"/>
+</svg>
