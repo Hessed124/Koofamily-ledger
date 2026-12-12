@@ -1,4 +1,6 @@
-﻿onlyBuiltDependencies:
+packages:
+  - .
+onlyBuiltDependencies:
   - esbuild
   - supabase
 allowBuilds:
