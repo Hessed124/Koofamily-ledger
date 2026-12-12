@@ -54,7 +54,7 @@ export function LoanForm({ loan, onClose }: { loan: Loan | null; onClose: () => 
       fixed_rate: fixedRate ? num(fixedRate) : null,
       fixed_months: rateType === 'mixed' ? Math.round(num(fixedYears) * 12) : null,
       base_index: rateType === 'fixed' ? null : baseIndex,
-      spread: rateType === 'fixed' ? null : spread ? num(spread) : 0,
+      spread: rateType === 'fixed' ? null : spread ? (spread.startsWith('-') ? -num(spread) : num(spread)) : 0,
       reset_months: rateType === 'fixed' ? null : baseIndex === 'pubfund' ? 3 : resetMonths,
       base_floor: rateType !== 'fixed' && baseIndex !== 'manual' && baseFloor ? num(baseFloor) : null,
       payroll_deduction: payroll,
@@ -226,8 +226,29 @@ export function LoanForm({ loan, onClose }: { loan: Loan | null; onClose: () => 
             <div className="form-row">
               {baseIndex !== 'manual' ? (
                 <label>
-                  가산금리 (연 %)
-                  <input inputMode="decimal" value={spread} onChange={(e) => setSpread(e.target.value)} placeholder="예: 1.45" />
+                  가산금리 (연 %, 우대로 빼면 −)
+                  <div className="sign-input">
+                    {/* 갤럭시 숫자 키패드엔 마이너스가 없어서 버튼으로 부호를 바꾼다 */}
+                    <button
+                      type="button"
+                      className={`sign-btn ${spread.startsWith('-') ? 'neg' : ''}`}
+                      onClick={() => setSpread(spread.startsWith('-') ? spread.slice(1) : `-${spread}`)}
+                      aria-label="플러스/마이너스 바꾸기"
+                    >
+                      {spread.startsWith('-') ? '−' : '+'}
+                    </button>
+                    <input
+                      inputMode="decimal"
+                      value={spread.replace(/^-/, '')}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        const neg = v.trim().startsWith('-') || spread.startsWith('-');
+                        const digits = v.replace(/[^0-9.]/g, '');
+                        setSpread(neg ? `-${digits}` : digits);
+                      }}
+                      placeholder="예: 1.45"
+                    />
+                  </div>
                 </label>
               ) : (
                 <label>
