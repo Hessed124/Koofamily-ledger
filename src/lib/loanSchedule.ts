@@ -36,6 +36,8 @@ export interface Loan {
   base_floor?: number | null;
   /** 월급에서 먼저 공제되는 대출 (통장에서 따로 안 나감) */
   payroll_deduction?: boolean;
+  /** 사업용 대출: 사업 장부에서 따로 관리. 가계부에는 납부일만 보여준다 */
+  business?: boolean;
   closed: boolean;
   memo: string | null;
 }
