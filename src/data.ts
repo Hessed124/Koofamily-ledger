@@ -413,7 +413,15 @@ export async function deletePrepayment(id: string) {
 export async function recordRepayment(
   householdId: string,
   loan: Loan,
-  p: { date: string; principal: number; interest: number; owner: string | null; existingTxId?: string },
+  p: {
+    date: string;
+    principal: number;
+    interest: number;
+    owner: string | null;
+    existingTxId?: string;
+    /** 기존 내역의 시각·가맹점 글자는 그대로 두고 대출만 연결 */
+    keepOriginal?: boolean;
+  },
 ) {
   const row = {
     household_id: householdId,
@@ -430,8 +438,9 @@ export async function recordRepayment(
     principal_part: p.principal,
     interest_part: p.interest,
   };
+  const { occurred_at: _o, merchant: _m, ...linkOnly } = row;
   const { error } = p.existingTxId
-    ? await supabase.from('transactions').update(row).eq('id', p.existingTxId)
+    ? await supabase.from('transactions').update(p.keepOriginal ? linkOnly : row).eq('id', p.existingTxId)
     : await supabase.from('transactions').insert({ ...row, source: 'manual' });
   if (error) throw error;
 }

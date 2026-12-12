@@ -9,6 +9,7 @@ import { MonthNav, ScreenProps } from './MonthNav';
 import { InsightCard } from './Feedback';
 import { useLoanSummaries } from './Loans';
 import { cardInsights, remainingInstallments, upcomingCardBills, Upcoming } from '../lib/cards';
+import { localYmd } from '../lib/loanStatus';
 import { CalendarCheck } from 'lucide-react';
 import { TxRow } from './Transactions';
 import { ExcelImportModal } from './ExcelImportModal';
@@ -70,7 +71,7 @@ export function Dashboard({ month, setMonth, goto, openMore }: ScreenProps) {
   const openLoans = loanItems.filter((i) => !i.loan.closed);
   const loanBalance = openLoans.reduce((a, i) => a + i.s.balance, 0);
   const loanDue = openLoans
-    .filter((i) => !i.loan.payroll_deduction && i.s.nextDue?.date.startsWith(month) && !i.s.payments.some((t) => t.occurred_at.slice(0, 7) === month))
+    .filter((i) => !i.loan.payroll_deduction && i.s.nextDue?.date.startsWith(month) && !i.s.payments.some((t) => localYmd(t.occurred_at).slice(0, 7) === month))
     .map((i) => i.s.nextDue!);
 
   const segments = sortedEntries(cur.byMajor).map(([label, value]) => ({ label, value, color: colorOf(label) }));
