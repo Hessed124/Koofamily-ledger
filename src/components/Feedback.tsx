@@ -3,7 +3,8 @@ import { AlertTriangle, CheckCircle2, Info, Lightbulb } from 'lucide-react';
 import { useLedger } from '../data';
 import { Insight, buildInsights, cutCandidates, detectSubscriptions, summarize } from '../insights';
 import { colorOf } from '../../supabase/functions/_shared/categories.ts';
-import { formatMan } from '../utils';
+import { formatMan, monthKey } from '../utils';
+import { cardInsights } from '../lib/cards';
 import { MonthNav, ScreenProps } from './MonthNav';
 import { useLoanSummaries } from './Loans';
 
@@ -29,11 +30,14 @@ export function InsightCard({ insight }: { insight: Insight }) {
 }
 
 export function Feedback({ month, setMonth }: ScreenProps) {
-  const { transactions, budgets, members } = useLedger();
+  const { transactions, budgets, members, cards, cardUsage } = useLedger();
   const loanItems = useLoanSummaries();
   const insights = useMemo(
-    () => buildInsights(transactions, month, budgets, members, new Date(), loanItems),
-    [transactions, month, budgets, members, loanItems],
+    () => [
+      ...buildInsights(transactions, month, budgets, members, new Date(), loanItems),
+      ...(month === monthKey() ? cardInsights(cards, cardUsage.thisMonth, members, cardUsage.year) : []),
+    ],
+    [transactions, month, budgets, members, loanItems, cards, cardUsage],
   );
   const cuts = useMemo(() => cutCandidates(transactions, month), [transactions, month]);
   const subs = useMemo(() => detectSubscriptions(transactions, month), [transactions, month]);

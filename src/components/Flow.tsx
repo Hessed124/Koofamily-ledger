@@ -145,12 +145,13 @@ export function Flow({ month, setMonth }: ScreenProps) {
     // 카테고리별 고정/변동 분리
     const split = new Map<string, { fixed: number; variable: number }>();
     for (const t of transactions) {
-      if (t.kind !== 'expense' || !t.occurred_at || new Date(t.occurred_at).getMonth() + 1 !== Number(month.slice(5))) continue;
+      if ((t.kind !== 'expense' && t.kind !== 'refund') || t.business || !t.occurred_at || new Date(t.occurred_at).getMonth() + 1 !== Number(month.slice(5))) continue;
       if (new Date(t.occurred_at).getFullYear() !== Number(month.slice(0, 4))) continue;
       const key = top.some(([m]) => m === t.major) ? t.major : fixedMajors.has(t.major) ? '기타 고정' : '기타';
       const s = split.get(key) ?? { fixed: 0, variable: 0 };
-      if (t.fixed) s.fixed += t.amount;
-      else s.variable += t.amount;
+      const v = t.kind === 'refund' ? -t.amount : t.amount;
+      if (t.fixed) s.fixed += v;
+      else s.variable += v;
       split.set(key, s);
     }
     for (const [m, s] of split) {

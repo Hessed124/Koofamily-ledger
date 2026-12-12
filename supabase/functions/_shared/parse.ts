@@ -2,8 +2,14 @@
 // 뱅크샐러드 지출 알림, 카드사 승인 알림, 은행 입출금 알림을 최대한 넓게 받아들인다.
 // 파싱이 틀려도 원문(raw)이 저장되므로 앱에서 고칠 수 있다.
 
+import { looksLikeLoanPayment, specialTransfer } from './categories.ts';
+
 export interface ParsedNotification {
-  kind: 'expense' | 'income' | 'transfer';
+  kind: 'expense' | 'income' | 'transfer' | 'repayment';
+  /** 카드대금·선불충전처럼 지출로 보이지만 돈이 옮겨가는 이체 */
+  transferType?: 'card_bill' | 'prepaid';
+  /** 할부 개월 수 (일시불 1) */
+  installmentMonths?: number;
   amount: number;
   merchant: string;
   method?: string;
@@ -37,6 +43,13 @@ export function parseNotification(
   let kind: ParsedNotification['kind'] = 'expense';
   if (/입금|급여|월급|환급|받았|수입/.test(full) && !/승인|결제|사용/.test(full)) kind = 'income';
   else if (/출금|이체|송금|보냈/.test(full) && !/승인|결제|사용/.test(full)) kind = 'transfer';
+  const transferType = cancel ? null : specialTransfer(full);
+  if (transferType) kind = 'transfer';
+  else if (!cancel && looksLikeLoanPayment(full)) kind = 'repayment';
+
+  // 할부: "할부 3개월" / "03개월" / "(3)" , 일시불
+  const inst = full.match(/할부\s*\(?\s*0?(\d{1,2})\s*\)?\s*개?월?|0?(\d{1,2})\s*개월\s*할부/);
+  const installmentMonths = inst ? Number(inst[1] ?? inst[2]) || undefined : /일시불/.test(full) ? 1 : undefined;
 
   // 결제수단
   const methodMatch = full.match(CARD_NAMES);
@@ -56,6 +69,8 @@ export function parseNotification(
 
   return {
     kind,
+    transferType: transferType ?? undefined,
+    installmentMonths,
     amount,
     merchant: extractMerchant(full, amountMatch[0], dt?.[0]),
     method,

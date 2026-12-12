@@ -8,12 +8,14 @@ import { DonutChart } from './DonutChart';
 import { MonthNav, ScreenProps } from './MonthNav';
 import { InsightCard } from './Feedback';
 import { useLoanSummaries } from './Loans';
+import { cardInsights, remainingInstallments, upcomingCardBills, Upcoming } from '../lib/cards';
+import { CalendarCheck } from 'lucide-react';
 import { TxRow } from './Transactions';
 import { ExcelImportModal } from './ExcelImportModal';
 import { FileSpreadsheet } from 'lucide-react';
 
-export function Dashboard({ month, setMonth, goto }: ScreenProps) {
-  const { transactions, budgets, members } = useLedger();
+export function Dashboard({ month, setMonth, goto, openMore }: ScreenProps) {
+  const { transactions, budgets, members, cards, cardBills, cardUsage, recurring } = useLedger();
   const [hover, setHover] = useState<number | null>(null);
   const [importing, setImporting] = useState(false);
 
@@ -27,9 +29,37 @@ export function Dashboard({ month, setMonth, goto }: ScreenProps) {
   }, [transactions, month]);
   const loanItems = useLoanSummaries();
   const insights = useMemo(
-    () => buildInsights(transactions, month, budgets, members, new Date(), loanItems),
-    [transactions, month, budgets, members, loanItems],
+    () => [
+      ...buildInsights(transactions, month, budgets, members, new Date(), loanItems),
+      ...(month === monthKey() ? cardInsights(cards, cardUsage.thisMonth, members, cardUsage.year) : []),
+    ],
+    [transactions, month, budgets, members, loanItems, cards, cardUsage],
   );
+  // 다가오는 결제 (35일 안): 카드값, 대출, 반복 지출
+  const upcoming = useMemo(() => {
+    const now = new Date();
+    const t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const limit = new Date(t0.getTime() + 35 * 86400_000);
+    const list: Upcoming[] = upcomingCardBills(cards, cardBills, now).filter((u) => u.amount > 0);
+    for (const { loan, s } of loanItems) {
+      if (loan.closed) continue;
+      const r = s.rows.find((x) => new Date(x.date) >= t0);
+      if (r) list.push({ date: new Date(r.date), label: loan.name, amount: r.payment, kind: 'loan', detail: `원금 ${formatMan(r.principal)} · 이자 ${formatMan(r.interest)}` });
+    }
+    for (const r of recurring.filter((x) => x.active && x.kind === 'expense')) {
+      for (const off of [0, 1]) {
+        const d = new Date(now.getFullYear(), now.getMonth() + off, 1);
+        d.setDate(Math.min(r.day_of_month, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+        if (d >= t0) {
+          list.push({ date: d, label: r.name, amount: r.amount, kind: 'recurring' });
+          break;
+        }
+      }
+    }
+    return list.filter((u) => u.date <= limit).sort((a, b) => a.date.getTime() - b.date.getTime());
+  }, [cards, cardBills, loanItems, recurring]);
+  const instLeft = useMemo(() => remainingInstallments(cards, cardBills), [cards, cardBills]);
+  const showReview = new Date().getDate() <= 7 && month === monthKey();
   const openLoans = loanItems.filter((i) => !i.loan.closed);
   const loanBalance = openLoans.reduce((a, i) => a + i.s.balance, 0);
   const loanDue = openLoans.flatMap((i) => i.s.rows.filter((r) => r.date.startsWith(month)));
@@ -70,6 +100,45 @@ export function Dashboard({ month, setMonth, goto }: ScreenProps) {
           </span>
         </div>
       </div>
+
+      {showReview && openMore && (
+        <button className="card review-banner" onClick={() => openMore('review')}>
+          <CalendarCheck size={18} />
+          <span>
+            <b>지난달 정리</b>가 나왔어요. 둘이 같이 5분만 봐요.
+          </span>
+          <ArrowRight size={14} />
+        </button>
+      )}
+
+      {upcoming.length > 0 && month === monthKey() && (
+        <div className="card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span className="eyebrow">다가오는 결제 · 통장에서 나갈 돈</span>
+            {openMore && cards.length > 0 && (
+              <button className="link-btn" onClick={() => openMore('cards')}>
+                카드 <ArrowRight size={14} />
+              </button>
+            )}
+          </div>
+          {upcoming.slice(0, 6).map((u, i) => (
+            <div key={i} className="cut-row">
+              <span className="muted" style={{ width: 48 }}>
+                {u.date.getMonth() + 1}/{u.date.getDate()}
+              </span>
+              <span className="cut-name">
+                {u.label}
+                <small className="muted"> · {u.kind === 'card' ? '카드값' : u.kind === 'loan' ? '대출' : '자동이체'}{u.detail ? ` · ${u.detail}` : ''}</small>
+              </span>
+              <b className="tabular">{formatMan(u.amount)}</b>
+            </div>
+          ))}
+          <div className="metric" style={{ marginTop: 6 }}>
+            <span>합계{instLeft > 0 ? ` · 남은 할부금 ${formatMan(instLeft)}` : ''}</span>
+            <strong>{formatMan(upcoming.reduce((a, u) => a + u.amount, 0))}원</strong>
+          </div>
+        </div>
+      )}
 
       {(openLoans.length > 0 || cur.repayment > 0) && (
         <button className="card loan-mini" onClick={() => goto('loans')}>
