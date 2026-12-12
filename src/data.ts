@@ -18,6 +18,7 @@ import {
 } from './types';
 import { monthKey, shiftMonth } from './utils';
 import { setBusinessTaxRate } from './insights';
+import type { LoanBalance } from './lib/loanStatus';
 
 export interface LedgerState {
   household: Household | null;
@@ -36,6 +37,10 @@ export interface LedgerState {
   loans: Loan[];
   overrides: RateOverride[];
   prepayments: Prepayment[];
+  /** 은행 앱에서 본 실제 남은 원금 기록 */
+  loanBalances: LoanBalance[];
+  /** 대출에 연결된 상환 기록 전체 (13개월 창 밖의 것까지) */
+  loanTx: Transaction[];
   baseRates: BaseRate[];
   status: SyncStatus;
   loaded: boolean;
@@ -124,6 +129,8 @@ export function useLedgerLoader(userId: string): LedgerState {
   const [loans, setLoans] = useState<Loan[]>([]);
   const [overrides, setOverrides] = useState<RateOverride[]>([]);
   const [prepayments, setPrepayments] = useState<Prepayment[]>([]);
+  const [loanBalances, setLoanBalances] = useState<LoanBalance[]>([]);
+  const [loanTxAll, setLoanTxAll] = useState<Transaction[]>([]);
   const [baseRates, setBaseRates] = useState<BaseRate[]>([]);
   const [status, setStatus] = useState<SyncStatus>('idle');
   const [loaded, setLoaded] = useState(false);
@@ -199,11 +206,17 @@ export function useLedgerLoader(userId: string): LedgerState {
       await loadCardStats();
       const loanRows = ((l.data ?? []) as Loan[]).map(normalizeLoan);
       const ids = loanRows.map((x) => x.id);
-      const [ov, pp, br] = await Promise.all([
+      const [ov, pp, br, lb, lt] = await Promise.all([
         ids.length ? supabase.from('loan_rate_overrides').select('*').in('loan_id', ids) : Promise.resolve({ data: [] }),
         ids.length ? supabase.from('loan_prepayments').select('*').in('loan_id', ids) : Promise.resolve({ data: [] }),
         fetchBaseRates(loanRows),
+        ids.length ? supabase.from('loan_balances').select('*').in('loan_id', ids) : Promise.resolve({ data: [] }),
+        ids.length
+          ? supabase.from('transactions').select('*').in('loan_id', ids).eq('kind', 'repayment')
+          : Promise.resolve({ data: [] }),
       ]);
+      setLoanBalances(((lb.data ?? []) as LoanBalance[]).map((x) => ({ ...x, balance: Number(x.balance) })));
+      setLoanTxAll(((lt.data ?? []) as Transaction[]).map(normalizeTx));
       setLoans(loanRows);
       setOverrides(((ov.data ?? []) as RateOverride[]).map((o) => ({ ...o, rate: Number(o.rate) })));
       setPrepayments(((pp.data ?? []) as Prepayment[]).map((p) => ({ ...p, amount: Number(p.amount), fee: Number(p.fee) })));
@@ -275,6 +288,13 @@ export function useLedgerLoader(userId: string): LedgerState {
 
   const shared = useMemo(() => transactions.filter((t) => !t.private), [transactions]);
   const privateTx = useMemo(() => transactions.filter((t) => t.private && t.owner_user_id === userId), [transactions, userId]);
+  // 대출 상환 기록: 13개월 안은 실시간 목록을, 그 밖은 처음 불러온 전체 목록을 쓴다
+  const loanTx = useMemo(() => {
+    const live = transactions.filter((t) => t.loan_id && t.kind === 'repayment');
+    const ids = new Set(transactions.map((t) => t.id));
+    const oldest = transactions.length ? transactions[transactions.length - 1].occurred_at : '9999';
+    return [...live, ...loanTxAll.filter((t) => !ids.has(t.id) && t.occurred_at < oldest)];
+  }, [transactions, loanTxAll]);
   return {
     household,
     members,
@@ -289,6 +309,8 @@ export function useLedgerLoader(userId: string): LedgerState {
     loans,
     overrides,
     prepayments,
+    loanBalances,
+    loanTx,
     baseRates,
     status,
     loaded,
@@ -365,6 +387,17 @@ export async function saveRateOverride(loanId: string, effectiveDate: string, ra
 
 export async function deleteRateOverride(loanId: string, effectiveDate: string) {
   await supabase.from('loan_rate_overrides').delete().eq('loan_id', loanId).eq('effective_date', effectiveDate);
+}
+
+/** 은행 앱에서 본 실제 남은 원금 */
+export async function saveLoanBalance(loanId: string, asOf: string, balance: number, memo?: string) {
+  const { error } = await supabase.from('loan_balances').upsert({ loan_id: loanId, as_of: asOf, balance, memo: memo ?? null });
+  if (error) throw error;
+}
+
+export async function deleteLoanBalance(loanId: string, asOf: string) {
+  const { error } = await supabase.from('loan_balances').delete().eq('loan_id', loanId).eq('as_of', asOf);
+  if (error) throw error;
 }
 
 export async function addPrepayment(loanId: string, paidOn: string, amount: number, fee: number) {

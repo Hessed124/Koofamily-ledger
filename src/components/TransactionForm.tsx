@@ -2,6 +2,7 @@ import { FormEvent, KeyboardEvent, useMemo, useState } from 'react';
 import { EyeOff, Undo2, X } from 'lucide-react';
 import { addRefund, deleteTransaction, learnMerchant, recordRepayment, saveTransaction, useLedger } from '../data';
 import { useLoanSummaries } from './Loans';
+import { estimateSplit } from '../lib/loanStatus';
 import {
   BUSINESS_EXPENSE,
   BUSINESS_INCOME,
@@ -182,10 +183,8 @@ export function TransactionForm({ tx, onClose, preset }: { tx: Transaction | nul
     const item = loanItems.find((i) => i.loan.id === id);
     const n = Number(amount.replace(/[^0-9]/g, ''));
     if (!item || !n) return;
-    const t = new Date(when).getTime();
-    const row = [...item.s.rows].sort((a, b) => Math.abs(new Date(a.date).getTime() - t) - Math.abs(new Date(b.date).getTime() - t))[0];
-    const interest = row && row.payment ? Math.min(n, Math.round((row.interest / row.payment) * n)) : 0;
-    setPPart(String(n - interest));
+    // 남은 원금 × 금리 × 지난 납부일부터 날수 로 이자를 추정 (은행 앱 숫자가 있으면 고쳐 쓰면 됨)
+    setPPart(String(estimateSplit(item.loan, item.s, n, when.slice(0, 10)).principal));
   };
 
   const saveRepayment = async () => {

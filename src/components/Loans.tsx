@@ -1,45 +1,52 @@
 import { useMemo, useState } from 'react';
 import { Plus, RefreshCw, TrendingDown, TrendingUp } from 'lucide-react';
 import { refreshRates, useLedger } from '../data';
-import { BASE_INDEX_LABEL, LoanSummary, METHOD_LABEL, RATE_TYPE_LABEL, buildSchedule } from '../lib/loanSchedule';
+import { BASE_INDEX_LABEL, METHOD_LABEL, RATE_TYPE_LABEL } from '../lib/loanSchedule';
+import { LoanStatus, estimateSplit, loanStatus } from '../lib/loanStatus';
 import { Loan, Transaction } from '../types';
 import { formatKRWBare, formatMan, monthKey } from '../utils';
 import { LoanForm } from './LoanForm';
 import { LoanDetail } from './LoanDetail';
 
-export function useLoanSummaries(): { loan: Loan; s: LoanSummary }[] {
-  const { loans, baseRates, overrides, prepayments } = useLedger();
+export function useLoanSummaries(): { loan: Loan; s: LoanStatus }[] {
+  const { loans, baseRates, overrides, prepayments, loanBalances, loanTx } = useLedger();
   return useMemo(
     () =>
       loans.map((loan) => ({
         loan,
-        s: buildSchedule(
+        s: loanStatus(
           loan,
+          loanTx.filter((t) => t.loan_id === loan.id),
+          loanBalances.filter((b) => b.loan_id === loan.id),
+          prepayments.filter((p) => p.loan_id === loan.id),
           baseRates,
           overrides.filter((o) => o.loan_id === loan.id),
-          prepayments.filter((p) => p.loan_id === loan.id),
         ),
       })),
-    [loans, baseRates, overrides, prepayments],
+    [loans, baseRates, overrides, prepayments, loanBalances, loanTx],
   );
 }
 
 /** 대출 상환처럼 보이는데 아직 지출로 잡혀 있는 거래 */
-export function looksLikeRepayment(t: Transaction, items: { loan: Loan; s: LoanSummary }[]): { loan: Loan; principal: number; interest: number } | null {
+export function looksLikeRepayment(t: Transaction, items: { loan: Loan; s: LoanStatus }[]): { loan: Loan; principal: number; interest: number } | null {
   if (t.kind !== 'expense') return null;
   const text = `${t.merchant} ${t.minor ?? ''} ${t.raw ?? ''}`;
   const d = t.occurred_at.slice(0, 10);
+  const day = Number(d.slice(8, 10));
   for (const { loan, s } of items) {
-    for (const r of s.rows) {
-      const days = Math.abs(new Date(r.date).getTime() - new Date(d).getTime()) / 86400_000;
-      if (days > 5) continue;
-      const amountMatch = Math.abs(r.payment - t.amount) <= Math.max(1000, r.payment * 0.02);
-      const lenderMatch = !!loan.lender && text.includes(loan.lender.replace(/은행$/, ''));
-      if (amountMatch && (lenderMatch || /대출|원리금|이자|상환/.test(text) || t.minor === '대출이자')) {
-        // 실제 납부액 기준으로 이자 비율 맞추기
-        const interest = Math.min(t.amount, Math.round((r.interest / r.payment) * t.amount));
-        return { loan, principal: t.amount - interest, interest };
-      }
+    if (loan.closed || loan.payroll_deduction) continue;
+    // 납부일 근처(±5일)인지
+    const payDay = loan.pay_day || Number(loan.start_date.slice(8, 10));
+    const dd = Math.min(Math.abs(day - payDay), 31 - Math.abs(day - payDay));
+    if (dd > 5) continue;
+    // 금액: 지난번 실제 납부액 또는 예상 납부액과 비슷한지
+    const refs = [s.lastPaid?.amount, s.nextDue?.amount].filter((x): x is number => !!x);
+    const amountMatch = refs.some((r) => Math.abs(r - t.amount) <= Math.max(3000, r * 0.1));
+    const lenderMatch = !!loan.lender && text.includes(loan.lender.replace(/은행$/, ''));
+    const nameMatch = text.includes(loan.name.slice(0, 4));
+    if ((amountMatch && (lenderMatch || nameMatch || /대출|원리금|이자|상환/.test(text) || t.minor === '대출이자')) || (lenderMatch && nameMatch)) {
+      const sp = estimateSplit(loan, s, t.amount, d);
+      return { loan, ...sp };
     }
   }
   return null;
@@ -56,9 +63,14 @@ export function Loans() {
   const totalBalance = open.reduce((a, i) => a + i.s.balance, 0);
   const totalPrincipal = open.reduce((a, i) => a + i.loan.principal, 0);
   const month = monthKey();
-  const due = open.filter((i) => !i.loan.payroll_deduction).flatMap((i) => i.s.rows.filter((r) => r.date.startsWith(month)));
-  const dueP = due.reduce((a, r) => a + r.principal, 0);
-  const dueI = due.reduce((a, r) => a + r.interest, 0);
+  // 이번 달: 이미 낸 상환 기록 + 아직 안 낸 다음 납부(예상)
+  const paidThisMonth = open.flatMap((i) => i.s.payments.filter((t) => t.occurred_at.slice(0, 7) === month));
+  const dueRest = open
+    .filter((i) => !i.loan.payroll_deduction && i.s.nextDue?.date.startsWith(month))
+    .filter((i) => !i.s.payments.some((t) => t.occurred_at.slice(0, 7) === month))
+    .map((i) => i.s.nextDue!);
+  const dueP = paidThisMonth.reduce((a, t) => a + (t.principal_part ?? 0), 0) + dueRest.reduce((a, r) => a + r.principal, 0);
+  const dueI = paidThisMonth.reduce((a, t) => a + (t.interest_part ?? 0), 0) + dueRest.reduce((a, r) => a + r.interest, 0);
   const avgRate = totalBalance ? open.reduce((a, i) => a + i.s.currentRate * i.s.balance, 0) / totalBalance : 0;
   const remainingInterest = open.reduce((a, i) => a + i.s.remainingInterest, 0);
 
@@ -69,7 +81,7 @@ export function Loans() {
 
   const pending = transactions
     .filter((t) => t.kind === 'expense' && !t.business)
-    .map((t) => ({ t, m: looksLikeRepayment(t, open.filter((i) => !i.loan.payroll_deduction)) }))
+    .map((t) => ({ t, m: looksLikeRepayment(t, open) }))
     .filter((x) => x.m);
 
   const doRefresh = async () => {
@@ -110,7 +122,7 @@ export function Loans() {
       {loans.length > 0 && (
         <div className="dash-split">
           <div className="dash-split-cell">
-            <span className="eyebrow">이번 달 상환</span>
+            <span className="eyebrow">이번 달 상환{dueRest.length ? ' (예상 포함)' : ''}</span>
             <span className="dash-split-amount">₩ {formatKRWBare(dueP + dueI)}</span>
             <span className="muted small" style={{ margin: 0 }}>
               원금 {formatMan(dueP)} · 이자 {formatMan(dueI)}
@@ -121,7 +133,7 @@ export function Loans() {
             <span className="eyebrow">평균 금리</span>
             <span className="dash-split-amount">{avgRate.toFixed(2)}%</span>
             <span className="muted small" style={{ margin: 0 }}>
-              앞으로 낼 이자 {formatMan(remainingInterest)}
+              앞으로 낼 이자 약 {formatMan(remainingInterest)}
             </span>
           </div>
         </div>
@@ -142,7 +154,7 @@ export function Loans() {
         <div className="empty">
           등록된 대출이 없어요.
           <br />
-          대출을 추가하면 남은 원금, 회차별 상환액, 금리 변동을 자동으로 계산해요.
+          대출을 추가하고 은행 앱의 남은 원금을 적어 두면, 상환할 때마다 원금이 줄고 금리 변동을 알려줘요.
         </div>
       ) : (
         <div className="list" style={{ gap: 10 }}>
@@ -154,6 +166,7 @@ export function Loans() {
                     {loan.name}
                     {loan.closed && <span className="badge">완납</span>}
                     {loan.payroll_deduction && <span className="badge">급여 공제</span>}
+                    {!loan.closed && !s.anchor && s.balanceEstimated && <span className="badge neg">실제 잔액 미입력</span>}
                   </div>
                   <div className="item-meta">
                     {loan.lender ?? ''} · {RATE_TYPE_LABEL[loan.rate_type]} · {METHOD_LABEL[loan.method]}
@@ -175,12 +188,18 @@ export function Loans() {
               </div>
               <div className="loan-card-bottom">
                 <span>
-                  남은 원금 <b className="tabular">{formatMan(s.balance)}</b> / {formatMan(loan.principal)}
+                  남은 원금 <b className="tabular">{s.balanceEstimated ? '약 ' : ''}{formatMan(s.balance)}</b> / {formatMan(loan.principal)}
                 </span>
-                {s.next && (
-                  <span className="muted">
-                    다음 {s.next.date.slice(5).replace('-', '/')} · <b className="tabular">{formatMan(s.next.payment)}</b>
-                  </span>
+                {loan.payroll_deduction ? (
+                  <span className="muted">월급에서 공제</span>
+                ) : s.inGrace && s.graceEnd ? (
+                  <span className="muted">거치 중 · 원금 상환 {s.graceEnd.slice(0, 7).replace('-', '.')}부터</span>
+                ) : (
+                  s.nextDue && (
+                    <span className="muted">
+                      다음 {s.nextDue.date.slice(5).replace('-', '/')} · <b className="tabular">{s.nextDue.estimated ? '약 ' : ''}{formatMan(s.nextDue.amount)}</b>
+                    </span>
+                  )
                 )}
               </div>
             </button>
