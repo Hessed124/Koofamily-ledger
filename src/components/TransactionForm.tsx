@@ -240,7 +240,7 @@ export function TransactionForm({ tx, onClose, preset }: { tx: Transaction | nul
     const n = Number(amount.replace(/[^0-9]/g, ''));
     const d = new Date(when);
     const day = d.getDate();
-    if (tx.source !== 'manual' && !confirm('알림·엑셀로 매달 들어오는 결제라면 두 번 잡혀요. 그래도 등록할까요?')) return;
+    if (tx.source !== 'manual' && !confirm('이 결제는 이미 알림·엑셀로 자동 기록돼요. 등록하면 매달 같은 돈이 두 번 적혀요. 그래도 등록할까요?')) return;
     const now = new Date();
     const base = d > now ? d : now;
     const start = new Date(base.getFullYear(), base.getMonth() + 1, 1);
@@ -533,10 +533,13 @@ export function TransactionForm({ tx, onClose, preset }: { tx: Transaction | nul
                   <Repeat size={16} /> 매달 반복 거래로 등록
                 </button>
                 <span className="muted small">
-                  {tx.source !== 'manual'
-                    ? `이 내역은 ${tx.source === 'notification' ? '결제 알림' : '엑셀'}으로 들어왔어요. 매달 알림·엑셀로 들어오는 돈이면 등록하지 마세요 — 두 번 잡혀요.`
-                    : '알림 없이 나가는 자동이체(관리비, 학원비 등)를 매달 같은 날 자동으로 넣어요.'}
+                  등록하면 다음 달부터 매달 {new Date(when).getDate()}일에 이 금액이 내역에 저절로 적혀요. 결제 알림이 안 오는 자동이체(관리비, 학원비 등)에 쓰세요.
                 </span>
+                {tx.source !== 'manual' && (
+                  <span className="small neg">
+                    ⚠️ 이 결제는 {tx.source === 'notification' ? '결제 알림으로' : '엑셀 가져오기로'} 이미 자동 기록됐어요. 다음 달에도 그렇게 들어오니, 등록하면 같은 돈이 두 번 적혀요.
+                  </span>
+                )}
               </>
             )}
           </div>
