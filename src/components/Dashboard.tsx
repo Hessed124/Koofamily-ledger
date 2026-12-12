@@ -7,6 +7,7 @@ import { formatKRWBare, formatMan, monthKey, shiftMonth, txMonth } from '../util
 import { DonutChart } from './DonutChart';
 import { MonthNav, ScreenProps } from './MonthNav';
 import { InsightCard } from './Feedback';
+import { useLoanSummaries } from './Loans';
 import { TxRow } from './Transactions';
 import { ExcelImportModal } from './ExcelImportModal';
 import { FileSpreadsheet } from 'lucide-react';
@@ -24,10 +25,14 @@ export function Dashboard({ month, setMonth, goto }: ScreenProps) {
     const subset = isNow ? transactions.filter((t) => new Date(t.occurred_at).getDate() <= cutDay) : transactions;
     return summarize(subset, shiftMonth(month, -1));
   }, [transactions, month]);
+  const loanItems = useLoanSummaries();
   const insights = useMemo(
-    () => buildInsights(transactions, month, budgets, members),
-    [transactions, month, budgets, members],
+    () => buildInsights(transactions, month, budgets, members, new Date(), loanItems),
+    [transactions, month, budgets, members, loanItems],
   );
+  const openLoans = loanItems.filter((i) => !i.loan.closed);
+  const loanBalance = openLoans.reduce((a, i) => a + i.s.balance, 0);
+  const loanDue = openLoans.flatMap((i) => i.s.rows.filter((r) => r.date.startsWith(month)));
 
   const segments = sortedEntries(cur.byMajor).map(([label, value]) => ({ label, value, color: colorOf(label) }));
   const deltaPct = prev.expense > 0 ? Math.round(((cur.expense - prev.expense) / prev.expense) * 100) : null;
@@ -59,12 +64,33 @@ export function Dashboard({ month, setMonth, goto }: ScreenProps) {
         </div>
         <div className="dash-split-divider" />
         <div className="dash-split-cell right">
-          <span className="eyebrow">남은 돈</span>
+          <span className="eyebrow">남은 돈{cur.repayment ? ' (상환 후)' : ''}</span>
           <span className="dash-split-amount" style={{ color: cur.net < 0 ? 'var(--neg)' : 'var(--pos)' }}>
             {cur.net < 0 ? '−' : ''}₩ {formatKRWBare(Math.abs(cur.net))}
           </span>
         </div>
       </div>
+
+      {(openLoans.length > 0 || cur.repayment > 0) && (
+        <button className="card loan-mini" onClick={() => goto('loans')}>
+          <div>
+            <span className="eyebrow">대출 상환 · 지출과 별도</span>
+            <div className="loan-mini-amount tabular">
+              ₩ {formatKRWBare(cur.repayment || loanDue.reduce((a, r) => a + r.payment, 0))}
+              {!cur.repayment && loanDue.length > 0 && <small> 예정</small>}
+            </div>
+            <div className="muted small" style={{ margin: 0 }}>
+              원금 {formatMan(cur.repayPrincipal || loanDue.reduce((a, r) => a + r.principal, 0))} · 이자{' '}
+              {formatMan(cur.repayInterest || loanDue.reduce((a, r) => a + r.interest, 0))}
+            </div>
+          </div>
+          <div style={{ textAlign: 'right' }}>
+            <span className="eyebrow">남은 대출</span>
+            <div className="tabular" style={{ fontWeight: 700 }}>{formatMan(loanBalance)}</div>
+            <ArrowRight size={14} />
+          </div>
+        </button>
+      )}
 
       {insights.length > 0 && (
         <div className="section">

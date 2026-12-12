@@ -5,6 +5,7 @@ import { Insight, buildInsights, cutCandidates, detectSubscriptions, summarize }
 import { colorOf } from '../../supabase/functions/_shared/categories.ts';
 import { formatMan } from '../utils';
 import { MonthNav, ScreenProps } from './MonthNav';
+import { useLoanSummaries } from './Loans';
 
 const TONE = {
   warn: { Icon: AlertTriangle, cls: 'warn' },
@@ -29,7 +30,11 @@ export function InsightCard({ insight }: { insight: Insight }) {
 
 export function Feedback({ month, setMonth }: ScreenProps) {
   const { transactions, budgets, members } = useLedger();
-  const insights = useMemo(() => buildInsights(transactions, month, budgets, members), [transactions, month, budgets, members]);
+  const loanItems = useLoanSummaries();
+  const insights = useMemo(
+    () => buildInsights(transactions, month, budgets, members, new Date(), loanItems),
+    [transactions, month, budgets, members, loanItems],
+  );
   const cuts = useMemo(() => cutCandidates(transactions, month), [transactions, month]);
   const subs = useMemo(() => detectSubscriptions(transactions, month), [transactions, month]);
   const cur = useMemo(() => summarize(transactions, month), [transactions, month]);

@@ -1,4 +1,4 @@
-import { Home, List, Waves, Sparkles, Settings as SettingsIcon } from 'lucide-react';
+import { Home, List, Waves, Sparkles, Landmark, Settings as SettingsIcon } from 'lucide-react';
 import { Tab } from '../App';
 
 const TABS: { value: Tab; label: string; Icon: typeof Home }[] = [
@@ -6,6 +6,7 @@ const TABS: { value: Tab; label: string; Icon: typeof Home }[] = [
   { value: 'transactions', label: '내역', Icon: List },
   { value: 'flow', label: '흐름', Icon: Waves },
   { value: 'feedback', label: '피드백', Icon: Sparkles },
+  { value: 'loans', label: '대출', Icon: Landmark },
   { value: 'settings', label: '설정', Icon: SettingsIcon },
 ];
 

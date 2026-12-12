@@ -418,3 +418,7 @@ enabled = true
 # MacroDroid 가 호출하므로 JWT 검증을 끈다. 대신 개인 ingest 토큰으로 인증한다.
 [functions.ingest]
 verify_jwt = false
+
+# 기준금리 수집 (pg_cron 이 anon 키로 호출)
+[functions.rates-sync]
+verify_jwt = true

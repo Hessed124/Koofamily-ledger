@@ -1,6 +1,7 @@
 // 월간 분석과 피드백. "돈이 어디로 흘렀나"를 보여주고 줄일 곳을 짚어준다.
 import { EXPENSE_GROUPS, groupOf } from '../supabase/functions/_shared/categories.ts';
-import { Budget, Member, Transaction } from './types';
+import { Budget, Loan, Member, Transaction } from './types';
+import { LoanSummary } from './lib/loanSchedule';
 import { MonthKey, daysInMonth, formatMan, shiftMonth, txMonth } from './utils';
 
 export interface MonthSummary {
@@ -9,6 +10,11 @@ export interface MonthSummary {
   expense: number;
   fixed: number;
   variable: number;
+  /** 대출 상환 (지출 아님) */
+  repayment: number;
+  repayPrincipal: number;
+  repayInterest: number;
+  /** 남은 돈 = 수입 − 지출 − 대출 상환 */
   net: number;
   byMajor: Map<string, number>;
   /** 대분류별 변동비(고정비 제외) */
@@ -25,6 +31,9 @@ export function summarize(txs: Transaction[], month: MonthKey): MonthSummary {
     expense: 0,
     fixed: 0,
     variable: 0,
+    repayment: 0,
+    repayPrincipal: 0,
+    repayInterest: 0,
     net: 0,
     byMajor: new Map(),
     byMajorVariable: new Map(),
@@ -36,6 +45,11 @@ export function summarize(txs: Transaction[], month: MonthKey): MonthSummary {
     if (txMonth(t.occurred_at) !== month) continue;
     if (t.kind === 'income') {
       s.income += t.amount;
+    } else if (t.kind === 'repayment') {
+      s.repayment += t.amount;
+      const interest = t.interest_part ?? 0;
+      s.repayInterest += interest;
+      s.repayPrincipal += t.principal_part ?? t.amount - interest;
     } else if (t.kind === 'expense') {
       s.count++;
       s.expense += t.amount;
@@ -54,7 +68,7 @@ export function summarize(txs: Transaction[], month: MonthKey): MonthSummary {
       s.byMerchant.set(key, cur);
     }
   }
-  s.net = s.income - s.expense;
+  s.net = s.income - s.expense - s.repayment;
   return s;
 }
 
@@ -89,6 +103,7 @@ export function buildInsights(
   budgets: Budget[],
   members: Member[],
   today: Date = new Date(),
+  loans?: { loan: Loan; s: LoanSummary }[],
 ): Insight[] {
   const out: Insight[] = [];
   const cur = summarize(txs, month);
@@ -219,10 +234,11 @@ export function buildInsights(
 
   // 8) 저축률
   if (cur.income > 0 && (!isCurrent || elapsed >= 25)) {
-    const rate = cur.net / cur.income;
+    // 대출 원금 상환은 빚이 줄어드는 것이라 저축과 같이 본다
+    const rate = (cur.net + cur.repayPrincipal) / cur.income;
     out.push({
       tone: rate >= 0.2 ? 'good' : rate >= 0 ? 'info' : 'warn',
-      title: rate >= 0 ? `저축률 ${Math.round(rate * 100)}%` : `${formatMan(-cur.net)}원 적자`,
+      title: rate >= 0 ? `저축률 ${Math.round(rate * 100)}%${cur.repayPrincipal ? ' (원금 상환 포함)' : ''}` : `${formatMan(-cur.net)}원 적자`,
       body:
         rate >= 0.2
           ? `수입 ${formatMan(cur.income)}원 중 ${formatMan(cur.net)}원이 남았어요.`
@@ -230,6 +246,29 @@ export function buildInsights(
             ? `남은 돈 ${formatMan(cur.net)}원. 목표 저축률 20%까지 ${formatMan(cur.income * 0.2 - cur.net)}원 남았어요.`
             : '쓴 돈이 들어온 돈보다 많아요. 아래 "줄이면 좋은 곳"부터 확인해 주세요.',
     });
+  }
+
+  // 대출: 이자 부담, 금리 변동 예고
+  if (loans && loans.length) {
+    const interestMonth = cur.repayInterest || loans.reduce((a, l) => a + l.s.rows.filter((r) => r.date.startsWith(month)).reduce((b, r) => b + r.interest, 0), 0);
+    if (cur.income > 0 && interestMonth / cur.income >= 0.1) {
+      out.push({
+        tone: 'warn',
+        title: `대출 이자가 수입의 ${Math.round((interestMonth / cur.income) * 100)}%`,
+        body: `이번 달 이자 ${formatMan(interestMonth)}원. 금리가 높은 대출부터 중도상환하거나 갈아타기(대환)를 검토해 보세요. 대출 탭에서 중도상환 효과를 계산할 수 있어요.`,
+      });
+    }
+    for (const { loan, s: ls } of loans) {
+      const nr = ls.nextReset;
+      if (!nr || nr.delta === 0) continue;
+      const days = (new Date(nr.date).getTime() - today.getTime()) / 86400_000;
+      if (days < 0 || days > 75) continue;
+      out.push({
+        tone: nr.delta > 0 ? 'warn' : 'good',
+        title: `${loan.name} 금리 ${nr.delta > 0 ? '인상' : '인하'} 예정 (${nr.date.slice(5).replace('-', '/')})`,
+        body: `${ls.currentRate.toFixed(2)}% → ${nr.rate.toFixed(2)}% 예상 (${nr.baseLabel}).`,
+      });
+    }
   }
 
   // 9) 부부 지출 비중 (참고)

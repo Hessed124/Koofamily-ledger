@@ -1,4 +1,4 @@
-export type Kind = 'expense' | 'income' | 'transfer';
+export type Kind = 'expense' | 'income' | 'transfer' | 'repayment';
 export type Scope = 'shared' | 'personal';
 export type Source = 'manual' | 'notification' | 'banksalad';
 export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
@@ -35,6 +35,10 @@ export interface Transaction {
   raw: string | null;
   dedupe_key: string | null;
   created_at: string;
+  /** 대출 상환일 때: 어떤 대출인지, 원금/이자 */
+  loan_id?: string | null;
+  principal_part?: number | null;
+  interest_part?: number | null;
 }
 
 export interface Budget {
@@ -42,3 +46,5 @@ export interface Budget {
   major: string;
   monthly_amount: number;
 }
+
+export type { Loan, BaseRate, RateOverride, Prepayment } from './lib/loanSchedule';

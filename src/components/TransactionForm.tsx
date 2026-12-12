@@ -1,5 +1,6 @@
 import { FormEvent, useState } from 'react';
-import { deleteTransaction, learnMerchant, saveTransaction, useLedger } from '../data';
+import { deleteTransaction, learnMerchant, recordRepayment, saveTransaction, useLedger } from '../data';
+import { useLoanSummaries } from './Loans';
 import { EXPENSE_GROUPS, INCOME_GROUPS, categorize, groupOf } from '../../supabase/functions/_shared/categories.ts';
 import { Kind, Scope, Transaction } from '../types';
 import { toLocalInput } from '../utils';
@@ -7,6 +8,9 @@ import { Modal } from './Modal';
 
 export function TransactionForm({ tx, onClose }: { tx: Transaction | null; onClose: () => void }) {
   const { household, userId, members } = useLedger();
+  const loanItems = useLoanSummaries().filter((i) => !i.loan.closed);
+  const [loanId, setLoanId] = useState(tx?.loan_id ?? '');
+  const [pPart, setPPart] = useState(tx?.principal_part != null ? String(tx.principal_part) : '');
   const [kind, setKind] = useState<Kind>(tx?.kind ?? 'expense');
   const [amount, setAmount] = useState(tx ? String(tx.amount) : '');
   const [merchant, setMerchant] = useState(tx?.merchant ?? '');
@@ -43,6 +47,7 @@ export function TransactionForm({ tx, onClose }: { tx: Transaction | null; onClo
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!household) return;
+    if (kind === 'repayment') return saveRepayment();
     const n = Number(amount.replace(/[^0-9]/g, ''));
     if (!n) return setError('금액을 입력해 주세요');
     setBusy(true);
@@ -78,6 +83,39 @@ export function TransactionForm({ tx, onClose }: { tx: Transaction | null; onClo
     }
   };
 
+  /** 고른 대출의 가장 가까운 회차 비율로 원금/이자 나누기 */
+  const splitFor = (id: string) => {
+    const item = loanItems.find((i) => i.loan.id === id);
+    const n = Number(amount.replace(/[^0-9]/g, ''));
+    if (!item || !n) return;
+    const t = new Date(when).getTime();
+    const row = [...item.s.rows].sort((a, b) => Math.abs(new Date(a.date).getTime() - t) - Math.abs(new Date(b.date).getTime() - t))[0];
+    const interest = row && row.payment ? Math.min(n, Math.round((row.interest / row.payment) * n)) : 0;
+    setPPart(String(n - interest));
+  };
+
+  const saveRepayment = async () => {
+    const item = loanItems.find((i) => i.loan.id === loanId);
+    const n = Number(amount.replace(/[^0-9]/g, ''));
+    const p = Math.min(n, Number(pPart.replace(/[^0-9]/g, '')) || 0);
+    if (!household || !item || !n) return setError('대출과 금액을 확인해 주세요');
+    setBusy(true);
+    try {
+      await recordRepayment(household.id, item.loan, {
+        date: when.slice(0, 10),
+        principal: p,
+        interest: n - p,
+        owner,
+        existingTxId: tx?.id,
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '저장 실패');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const remove = async () => {
     if (!tx || !confirm('이 내역을 삭제할까요?')) return;
     setBusy(true);
@@ -98,6 +136,7 @@ export function TransactionForm({ tx, onClose }: { tx: Transaction | null; onClo
               ['expense', '지출'],
               ['income', '수입'],
               ['transfer', '이체'],
+              ...(loanItems.length || kind === 'repayment' ? ([['repayment', '대출상환']] as [Kind, string][]) : []),
             ] as [Kind, string][]
           ).map(([v, l]) => (
             <button
@@ -106,7 +145,12 @@ export function TransactionForm({ tx, onClose }: { tx: Transaction | null; onClo
               className={kind === v ? 'active' : ''}
               onClick={() => {
                 setKind(v);
-                setMajor(v === 'income' ? '급여' : v === 'expense' ? '식비' : '이체');
+                if (v === 'repayment') {
+                  const first = loanId || loanItems[0]?.loan.id || '';
+                  setLoanId(first);
+                  if (first) splitFor(first);
+                }
+                setMajor(v === 'income' ? '급여' : v === 'expense' ? '식비' : v === 'repayment' ? '대출상환' : '이체');
                 setMinor('');
               }}
             >
@@ -134,7 +178,49 @@ export function TransactionForm({ tx, onClose }: { tx: Transaction | null; onClo
           <input value={merchant} onChange={(e) => setMerchant(e.target.value)} onBlur={onMerchantBlur} placeholder="예: 스타벅스" />
         </label>
 
-        {kind !== 'transfer' && (
+        {kind === 'repayment' && (
+          <div className="loan-variable-box">
+            <p className="muted small" style={{ margin: 0 }}>
+              대출 상환은 지출이 아니에요. 원금은 빚이 줄어드는 것, 이자만 금융비용으로 따로 보여요.
+            </p>
+            <label>
+              어떤 대출
+              <select
+                value={loanId}
+                onChange={(e) => {
+                  setLoanId(e.target.value);
+                  splitFor(e.target.value);
+                }}
+              >
+                <option value="">선택</option>
+                {loanItems.map((i) => (
+                  <option key={i.loan.id} value={i.loan.id}>
+                    {i.loan.name} {i.loan.lender ? `(${i.loan.lender})` : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="form-row">
+              <label>
+                원금
+                <input
+                  inputMode="numeric"
+                  value={pPart ? Number(pPart.replace(/[^0-9]/g, '')).toLocaleString('ko-KR') : ''}
+                  onChange={(e) => setPPart(e.target.value.replace(/[^0-9]/g, ''))}
+                />
+              </label>
+              <label>
+                이자
+                <input
+                  readOnly
+                  value={Math.max(0, Number(amount.replace(/[^0-9]/g, '')) - (Number(pPart) || 0)).toLocaleString('ko-KR')}
+                />
+              </label>
+            </div>
+          </div>
+        )}
+
+        {kind !== 'transfer' && kind !== 'repayment' && (
           <>
             <div className="field-label">카테고리</div>
             <div className="quick-chips">

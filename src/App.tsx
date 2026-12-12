@@ -8,12 +8,13 @@ import { Transactions } from './components/Transactions';
 import { Flow } from './components/Flow';
 import { Feedback } from './components/Feedback';
 import { Settings } from './components/Settings';
+import { Loans } from './components/Loans';
 import { Setup } from './components/Setup';
 import { LedgerContext, LedgerState, useLedgerLoader } from './data';
 import { demoLedger } from './demo';
 import { monthKey } from './utils';
 
-export type Tab = 'dashboard' | 'transactions' | 'flow' | 'feedback' | 'settings';
+export type Tab = 'dashboard' | 'transactions' | 'flow' | 'feedback' | 'loans' | 'settings';
 
 function MainApp({ session }: { session: Session }) {
   const ledger = useLedgerLoader(session.user.id);
@@ -47,6 +48,7 @@ function Shell({ session, ledger }: { session: Session; ledger: LedgerState }) {
           {tab === 'transactions' && <Transactions {...props} />}
           {tab === 'flow' && <Flow {...props} />}
           {tab === 'feedback' && <Feedback {...props} />}
+          {tab === 'loans' && <Loans />}
           {tab === 'settings' && <Settings />}
         </main>
         <BottomNav tab={tab} onChange={setTab} />
