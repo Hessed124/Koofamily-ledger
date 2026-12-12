@@ -43,8 +43,15 @@ export function Dashboard({ month, setMonth, goto, openMore }: ScreenProps) {
     const list: Upcoming[] = upcomingCardBills(cards, cardBills, now).filter((u) => u.amount > 0);
     for (const { loan, s } of loanItems) {
       if (loan.closed || loan.payroll_deduction) continue; // 급여 공제는 통장에서 안 나감
-      const r = s.rows.find((x) => new Date(x.date) >= t0);
-      if (r) list.push({ date: new Date(r.date), label: loan.name, amount: r.payment, kind: 'loan', detail: `원금 ${formatMan(r.principal)} · 이자 ${formatMan(r.interest)}` });
+      const r = s.nextDue;
+      if (r && new Date(r.date) >= t0)
+        list.push({
+          date: new Date(r.date),
+          label: loan.name,
+          amount: r.amount,
+          kind: 'loan',
+          detail: r.grace ? '거치 · 이자만' : `${r.estimated ? '예상 ' : '지난번과 같은 금액 · '}이자 약 ${formatMan(r.interest)}`,
+        });
     }
     for (const r of recurring.filter((x) => x.active && x.kind === 'expense')) {
       for (const off of [0, 1]) {
@@ -62,7 +69,9 @@ export function Dashboard({ month, setMonth, goto, openMore }: ScreenProps) {
   const showReview = new Date().getDate() <= 7 && month === monthKey();
   const openLoans = loanItems.filter((i) => !i.loan.closed);
   const loanBalance = openLoans.reduce((a, i) => a + i.s.balance, 0);
-  const loanDue = openLoans.filter((i) => !i.loan.payroll_deduction).flatMap((i) => i.s.rows.filter((r) => r.date.startsWith(month)));
+  const loanDue = openLoans
+    .filter((i) => !i.loan.payroll_deduction && i.s.nextDue?.date.startsWith(month) && !i.s.payments.some((t) => t.occurred_at.slice(0, 7) === month))
+    .map((i) => i.s.nextDue!);
 
   const segments = sortedEntries(cur.byMajor).map(([label, value]) => ({ label, value, color: colorOf(label) }));
   const deltaPct = prev.expense > 0 ? Math.round(((cur.expense - prev.expense) / prev.expense) * 100) : null;
@@ -145,7 +154,7 @@ export function Dashboard({ month, setMonth, goto, openMore }: ScreenProps) {
           <div>
             <span className="eyebrow">대출 상환 · 지출과 별도</span>
             <div className="loan-mini-amount tabular">
-              ₩ {formatKRWBare(cur.repayment || loanDue.reduce((a, r) => a + r.payment, 0))}
+              ₩ {formatKRWBare(cur.repayment || loanDue.reduce((a, r) => a + r.amount, 0))}
               {!cur.repayment && loanDue.length > 0 && <small> 예정</small>}
             </div>
             <div className="muted small" style={{ margin: 0 }}>

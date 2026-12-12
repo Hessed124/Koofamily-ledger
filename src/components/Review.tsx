@@ -10,6 +10,7 @@ import { formatKRWBare, formatMan, monthKey, monthLabel, shiftMonth, txMonth } f
 import { InsightCard } from './Feedback';
 import { MonthNav } from './MonthNav';
 import { useLoanSummaries } from './Loans';
+import { balanceAt } from '../lib/loanStatus';
 
 function Totals({ s }: { s: MonthSummary }) {
   const saveRate = s.income > 0 ? (s.net + s.repayPrincipal) / s.income : null;
@@ -196,7 +197,7 @@ export function MonthReview() {
 }
 
 export function YearReview() {
-  const { household, loans, transactions } = useLedger();
+  const { household, loans, transactions, loanBalances, prepayments } = useLedger();
   const loanItems = useLoanSummaries();
   const [year, setYear] = useState(new Date().getMonth() < 1 ? new Date().getFullYear() - 1 : new Date().getFullYear());
   const [rows, setRows] = useState<Transaction[] | null>(null);
@@ -266,19 +267,18 @@ export function YearReview() {
 
   // 대출 잔액 변화 (연초 → 연말 또는 오늘)
   const loanChange = useMemo(() => {
-    const start = `${year}-01-01`;
     const end = `${year}-12-31`;
     let a = 0;
     let b = 0;
+    const today = new Date().toISOString().slice(0, 10);
     for (const { loan, s } of loanItems) {
       if (loan.start_date > end) continue;
-      const before = [...s.rows].filter((r) => r.date < start).pop();
-      const after = [...s.rows].filter((r) => r.date <= end && r.past).pop();
-      a += loan.start_date >= start ? loan.principal : before?.balanceAfter ?? loan.principal;
-      b += after?.balanceAfter ?? (loan.start_date >= start ? loan.principal : before?.balanceAfter ?? loan.principal);
+      const dayBefore = `${year - 1}-12-31`;
+      a += loan.start_date > dayBefore ? loan.principal : balanceAt(loan, dayBefore, s.payments, loanBalances, prepayments).balance;
+      b += balanceAt(loan, end < today ? end : today, s.payments, loanBalances, prepayments).balance;
     }
     return { start: a, end: b };
-  }, [loanItems, year]);
+  }, [loanItems, year, loanBalances, prepayments]);
 
   const maxBar = Math.max(1, ...sums.map((s) => Math.max(s.income, s.expense + s.repayment)));
   const saveRate = total.income > 0 ? (total.net + total.principal) / total.income : null;

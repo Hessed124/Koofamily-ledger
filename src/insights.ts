@@ -1,7 +1,7 @@
 // 월간 분석과 피드백. "돈이 어디로 흘렀나"를 보여주고 줄일 곳을 짚어준다.
 import { EXPENSE_GROUPS, groupOf } from '../supabase/functions/_shared/categories.ts';
 import { Budget, Loan, Member, Transaction } from './types';
-import { LoanSummary } from './lib/loanSchedule';
+import type { LoanStatus } from './lib/loanStatus';
 import { MonthKey, daysInMonth, formatMan, shiftMonth, txMonth } from './utils';
 
 export interface BusinessSummary {
@@ -156,7 +156,7 @@ export function buildInsights(
   budgets: Budget[],
   members: Member[],
   today: Date = new Date(),
-  loans?: { loan: Loan; s: LoanSummary }[],
+  loans?: { loan: Loan; s: LoanStatus }[],
 ): Insight[] {
   const out: Insight[] = [];
   const cur = summarize(txs, month);
@@ -317,7 +317,9 @@ export function buildInsights(
 
   // 대출: 이자 부담, 금리 변동 예고
   if (loans && loans.length) {
-    const interestMonth = cur.repayInterest || loans.reduce((a, l) => a + l.s.rows.filter((r) => r.date.startsWith(month)).reduce((b, r) => b + r.interest, 0), 0);
+    const interestMonth =
+      cur.repayInterest ||
+      loans.reduce((a, l) => a + (!l.loan.closed && l.s.nextDue?.date.startsWith(month) ? l.s.nextDue.interest : 0), 0);
     if (cur.income > 0 && interestMonth / cur.income >= 0.1) {
       out.push({
         tone: 'warn',

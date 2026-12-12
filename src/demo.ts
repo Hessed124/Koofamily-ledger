@@ -251,6 +251,10 @@ export function demoLedger(): LedgerState {
     loans,
     overrides: [],
     prepayments: [],
+    loanBalances: [
+      { loan_id: 'loan-1', as_of: '2026-11-21', balance: 291_350_000, memo: null },
+    ],
+    loanTx: all.filter((t) => t.loan_id),
     baseRates,
     status: 'synced',
     loaded: true,
