@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { useLedger } from '../data';
 import { buildInsights, sortedEntries, summarize } from '../insights';
@@ -18,6 +18,8 @@ import { FileSpreadsheet } from 'lucide-react';
 export function Dashboard({ month, setMonth, goto, openMore }: ScreenProps) {
   const { transactions, budgets, members, cards, cardBills, cardUsage, recurring } = useLedger();
   const [hover, setHover] = useState<number | null>(null);
+  /** 도넛 범례에서 펼친 대분류 */
+  const [openMajor, setOpenMajor] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
 
   const cur = useMemo(() => summarize(transactions, month), [transactions, month]);
@@ -75,6 +77,18 @@ export function Dashboard({ month, setMonth, goto, openMore }: ScreenProps) {
     .map((i) => i.s.nextDue!);
 
   const segments = sortedEntries(cur.byMajor).map(([label, value]) => ({ label, value, color: colorOf(label) }));
+  // 펼친 대분류의 소분류별 금액
+  const minors = useMemo(() => {
+    if (!openMajor) return [];
+    const m = new Map<string, number>();
+    for (const t of transactions) {
+      if (t.business || t.major !== openMajor || txMonth(t.occurred_at) !== month) continue;
+      if (t.kind !== 'expense' && t.kind !== 'refund') continue;
+      const k = t.minor || '소분류 없음';
+      m.set(k, (m.get(k) ?? 0) + (t.kind === 'refund' ? -t.amount : t.amount));
+    }
+    return [...m.entries()].filter(([, v]) => v !== 0).sort((a, b) => b[1] - a[1]);
+  }, [openMajor, transactions, month]);
   const deltaPct = prev.expense > 0 ? Math.round(((cur.expense - prev.expense) / prev.expense) * 100) : null;
   const recent = transactions.filter((t) => txMonth(t.occurred_at) === month).slice(0, 5);
 
@@ -180,17 +194,33 @@ export function Dashboard({ month, setMonth, goto, openMore }: ScreenProps) {
           </div>
           <ul className="donut-legend">
             {segments.map((s, i) => (
-              <li
-                key={s.label}
-                className={hover === i ? 'active' : hover !== null ? 'dimmed' : ''}
-                onMouseEnter={() => setHover(i)}
-                onMouseLeave={() => setHover(null)}
-              >
-                <span className="legend-dot" style={{ background: s.color }} />
-                <span className="legend-name">{s.label}</span>
-                <span className="legend-pct">{Math.round((s.value / cur.expense) * 100)}%</span>
-                <span className="legend-amount tabular">{formatKRWBare(s.value)}</span>
-              </li>
+              <Fragment key={s.label}>
+                <li
+                  className={hover === i || openMajor === s.label ? 'active' : hover !== null ? 'dimmed' : ''}
+                  onMouseEnter={() => setHover(i)}
+                  onMouseLeave={() => setHover(null)}
+                  onClick={() => setOpenMajor(openMajor === s.label ? null : s.label)}
+                  style={{ cursor: 'pointer' }}
+                >
+                  <span className="legend-dot" style={{ background: s.color }} />
+                  <span className="legend-name">{s.label}</span>
+                  <span className="legend-pct">{Math.round((s.value / cur.expense) * 100)}%</span>
+                  <span className="legend-amount tabular">{formatKRWBare(s.value)}</span>
+                </li>
+                {openMajor === s.label && minors.length > 0 && (
+                  <li className="minor-break">
+                    {minors.map(([name, v]) => (
+                      <div key={name} className="row">
+                        <span>{name}</span>
+                        <span className="tabular">
+                          {s.value > 0 ? `${Math.round((v / s.value) * 100)}% · ` : ''}
+                          {formatKRWBare(v)}
+                        </span>
+                      </div>
+                    ))}
+                  </li>
+                )}
+              </Fragment>
             ))}
           </ul>
         </div>

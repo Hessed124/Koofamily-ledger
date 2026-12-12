@@ -6,8 +6,8 @@ import {
   categorize,
   categorizeIncome,
   groupOf,
+  hasCategory,
   looksLikeLoanPayment,
-  mapBanksaladCategory,
   specialTransfer,
 } from '../../supabase/functions/_shared/categories.ts';
 import { Card, Kind, Transaction } from '../types';
@@ -29,6 +29,7 @@ export interface ImportRow {
   fixed: boolean;
   dedupe_key: string;
   bs_category: string | null;
+  bs_minor: string | null;
   card_id: string | null;
   private: boolean;
   installment_months: number | null;
@@ -52,9 +53,12 @@ export interface ImportContext {
   myId: string;
   existing: Transaction[];
   rules: Map<string, MerchantRule>;
+  /** 뱅크샐러드 분류 → 우리 분류. 열쇠는 bsMapKey(대분류, 소분류) — 소분류 '' 는 대분류 전체 */
   categoryMaps: Map<string, { major: string; minor: string | null }>;
   cards: Card[];
 }
+
+export const bsMapKey = (major: string, minor: string | null | undefined) => `${major}\u0001${minor ?? ''}`;
 
 const HEADERS = {
   date: ['날짜', '거래일', '일자', '거래일시'],
@@ -135,7 +139,8 @@ export async function parseBanksaladFile(
       const merchant = col.content >= 0 ? String(r[col.content]).trim() : '';
       const bsMajor = col.major >= 0 ? String(r[col.major]).trim() : '';
       const bsMinor = col.minor >= 0 ? String(r[col.minor]).trim() : '';
-      const bsCategory = bsMajor ? (bsMinor && bsMinor !== '미분류' ? `${bsMajor}/${bsMinor}` : bsMajor) : null;
+      const bsCategory = bsMajor || null;
+      const bsSub = bsMinor && bsMinor !== '미분류' ? bsMinor : null;
       const method = col.method >= 0 ? String(r[col.method]).trim() || null : null;
       const text = `${merchant} ${bsMajor} ${bsMinor}`;
 
@@ -150,24 +155,38 @@ export async function parseBanksaladFile(
       let major = '미분류';
       let minor: string | null = null;
       let fixed = false;
+      // 뱅크샐러드 분류를 그대로 따른다 (가족이 이름을 바꾸거나 지운 분류는 연결표대로)
+      const fromBanksalad = (k: 'expense' | 'income'): { major: string; minor: string | null } | null => {
+        if (!bsCategory || bsCategory === '미분류' || (k === 'income' && bsCategory === '기타수입')) return null;
+        const exact = categoryMaps.get(bsMapKey(bsCategory, bsSub));
+        if (exact && hasCategory(exact.major, k)) return exact;
+        const whole = categoryMaps.get(bsMapKey(bsCategory, ''));
+        if (whole && hasCategory(whole.major, k)) return { major: whole.major, minor: whole.minor ?? (whole.major === bsCategory ? bsSub : null) };
+        return { major: bsCategory, minor: bsSub };
+      };
       if (kind === 'expense') {
-        const mapped = bsCategory ? categoryMaps.get(bsCategory) ?? categoryMaps.get(bsMajor) : undefined;
+        const bs = fromBanksalad('expense');
         if (rule && (!rule.kind || rule.kind === 'expense')) {
           ({ major, minor, fixed } = rule);
-        } else if (mapped) {
-          major = mapped.major;
-          minor = mapped.minor;
-          fixed = !!groupOf(major).fixed;
+        } else if (bs && bs.major !== '미분류') {
+          ({ major, minor } = bs);
+          fixed = !!groupOf(major).fixed && hasCategory(major);
         } else {
           const kw = categorize(merchant);
-          const builtin = mapBanksaladCategory(bsMajor, bsMinor);
-          major = kw.major !== '미분류' ? kw.major : builtin ?? '미분류';
-          minor = kw.major !== '미분류' ? kw.minor ?? null : null;
-          fixed = kw.major !== '미분류' ? kw.fixed : !!groupOf(major).fixed;
+          major = kw.major;
+          minor = kw.minor ?? null;
+          fixed = kw.fixed;
         }
       } else if (kind === 'income') {
-        major = rule?.kind === 'income' ? rule.major : categorizeIncome(text);
-        minor = rule?.kind === 'income' ? rule.minor : null;
+        const bs = fromBanksalad('income');
+        if (rule?.kind === 'income') {
+          major = rule.major;
+          minor = rule.minor;
+        } else if (bs) {
+          ({ major, minor } = bs);
+        } else {
+          major = categorizeIncome(text);
+        }
       } else if (kind === 'repayment') {
         major = '대출상환';
         fixed = true;
@@ -212,6 +231,7 @@ export async function parseBanksaladFile(
         fixed,
         dedupe_key: `bs:${ownerId}:${iso}:${kind}:${amount}:${merchant.replace(/\s+/g, '')}`,
         bs_category: bsCategory,
+        bs_minor: bsSub,
         card_id: card?.id ?? null,
         private: isPrivate,
         installment_months: kind === 'expense' && inst > 1 ? inst : null,

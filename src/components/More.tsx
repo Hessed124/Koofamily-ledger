@@ -1,4 +1,4 @@
-import { ArrowLeft, Briefcase, CalendarCheck, CalendarRange, ChevronRight, CreditCard, Download, Link2, Repeat, Settings as SettingsIcon, Tag, Wallet } from 'lucide-react';
+import { ArrowLeft, Briefcase, CalendarCheck, CalendarRange, ChevronRight, CreditCard, Download, FolderTree, Repeat, Settings as SettingsIcon, Tag, Wallet } from 'lucide-react';
 import { useLedger } from '../data';
 import { formatMan, monthKey, txMonth } from '../utils';
 import { Allowance, ALLOWANCE_MAJOR } from './Allowance';
@@ -7,7 +7,8 @@ import { Cards } from './Cards';
 import { Recurring } from './Recurring';
 import { MonthReview, YearReview } from './Review';
 import { Settings } from './Settings';
-import { CategoryMaps, ExportExcel, Tags } from './Tools';
+import { ExportExcel, Tags } from './Tools';
+import { Categories } from './Categories';
 
 export type MoreScreen = 'allowance' | 'business' | 'cards' | 'review' | 'year' | 'recurring' | 'tags' | 'export' | 'catmap' | 'settings';
 
@@ -19,7 +20,7 @@ const ITEMS: { key: MoreScreen; label: string; desc: string; Icon: typeof Wallet
   { key: 'recurring', label: '반복 거래', desc: '알림 없는 자동이체를 매달 자동으로', Icon: Repeat },
   { key: 'tags', label: '태그 모아보기', desc: '여행·행사별로 묶어 보기', Icon: Tag },
   { key: 'year', label: '1년 결산', desc: '한 해 수입·지출·대출·사업 정리', Icon: CalendarRange },
-  { key: 'catmap', label: '뱅크샐러드 분류 연결', desc: '뱅크샐러드 분류 → 앱 분류', Icon: Link2 },
+  { key: 'catmap', label: '분류 관리', desc: '대분류·소분류 추가, 이름 바꾸기, 삭제', Icon: FolderTree },
   { key: 'export', label: '엑셀로 내보내기', desc: '백업, 세금 신고용', Icon: Download },
   { key: 'settings', label: '설정', desc: '가족·알림 연동·예산', Icon: SettingsIcon },
 ];
@@ -49,7 +50,7 @@ export function More({
         {screen === 'recurring' && <Recurring />}
         {screen === 'tags' && <Tags onOpenTag={openTag} />}
         {screen === 'export' && <ExportExcel />}
-        {screen === 'catmap' && <CategoryMaps />}
+        {screen === 'catmap' && <Categories />}
         {screen === 'settings' && <Settings />}
       </div>
     );

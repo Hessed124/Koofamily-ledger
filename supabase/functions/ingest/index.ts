@@ -8,7 +8,7 @@
 // 배포: pnpm supabase functions deploy ingest --no-verify-jwt
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { parseNotification, dedupeKey } from '../_shared/parse.ts';
-import { BUSINESS_EXPENSE, BUSINESS_INCOME, TRANSFER_LABEL, categorize, categorizeIncome } from '../_shared/categories.ts';
+import { BUSINESS_EXPENSE, BUSINESS_INCOME, TRANSFER_LABEL, categorize, categorizeIncome, setCategoryGroups } from '../_shared/categories.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -137,6 +137,22 @@ Deno.serve(async (req) => {
     .lte('occurred_at', new Date(t + 3 * 60_000).toISOString())
     .limit(1);
   if (near?.[0]) return json({ ok: true, skipped: 'duplicate', id: near[0].id });
+
+  // 가족이 고친 분류 목록 (지운 분류로는 넣지 않게)
+  const { data: cats } = await admin.from('categories').select('kind, major, minor, fixed, regular').eq('household_id', hid);
+  if (cats?.length) {
+    const groups = (k: string) =>
+      cats
+        .filter((c) => c.kind === k && c.minor === '')
+        .map((c) => ({
+          major: c.major as string,
+          color: '',
+          fixed: !!c.fixed,
+          regular: !!c.regular,
+          items: cats.filter((x) => x.kind === k && x.major === c.major && x.minor !== '').map((x) => x.minor as string),
+        }));
+    setCategoryGroups(groups('expense'), groups('income'));
+  }
 
   // 분류: 가족이 직접 고친 규칙(받는 사람 포함) → 자동 규칙
   const { data: rule } = await admin

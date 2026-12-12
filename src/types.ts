@@ -54,6 +54,7 @@ export interface Transaction {
   refund_of?: string | null;
   recurring_id?: string | null;
   bs_category?: string | null;
+  bs_minor?: string | null;
 }
 
 export interface Card {
@@ -90,9 +91,24 @@ export interface RecurringRule {
   active: boolean;
 }
 
+/** 가족별 분류. minor 가 '' 이면 대분류 줄 */
+export interface Category {
+  id: string;
+  household_id: string;
+  kind: 'expense' | 'income';
+  major: string;
+  minor: string;
+  color: string | null;
+  fixed: boolean;
+  regular: boolean;
+  system: boolean;
+  sort: number;
+}
+
 export interface CategoryMap {
   household_id: string;
   bs_category: string;
+  bs_minor: string;
   major: string;
   minor: string | null;
 }

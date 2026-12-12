@@ -6,6 +6,7 @@ import {
   Card,
   CardBill,
   CardUsage,
+  Category,
   CategoryMap,
   Household,
   Loan,
@@ -19,6 +20,7 @@ import {
 import { monthKey, shiftMonth } from './utils';
 import { setBusinessTaxRate } from './insights';
 import type { LoanBalance } from './lib/loanStatus';
+import { CategoryGroup, EXTRA_COLORS, setCategoryGroups } from '../supabase/functions/_shared/categories.ts';
 
 export interface LedgerState {
   household: Household | null;
@@ -31,6 +33,8 @@ export interface LedgerState {
   cards: Card[];
   recurring: RecurringRule[];
   categoryMaps: CategoryMap[];
+  /** 가족별 분류 (대분류 줄 + 소분류 줄) */
+  categories: Category[];
   /** 카드 실적: 이번 달 / 지난달 사용액, 올해 사용액 (숨김 포함 합계) */
   cardUsage: { thisMonth: CardUsage[]; lastMonth: CardUsage[]; year: CardUsage[] };
   cardBills: CardBill[];
@@ -123,6 +127,7 @@ export function useLedgerLoader(userId: string): LedgerState {
   const [cards, setCards] = useState<Card[]>([]);
   const [recurring, setRecurring] = useState<RecurringRule[]>([]);
   const [categoryMaps, setCategoryMaps] = useState<CategoryMap[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [cardUsage, setCardUsage] = useState<LedgerState['cardUsage']>({ thisMonth: [], lastMonth: [], year: [] });
   const [cardBills, setCardBills] = useState<CardBill[]>([]);
   const recurringDone = useRef(false);
@@ -195,6 +200,17 @@ export function useLedgerLoader(userId: string): LedgerState {
         fetchAllTransactions(hid, since.toISOString()),
         supabase.from('loans').select('*').eq('household_id', hid).order('start_date'),
       ]);
+      let cats = await supabase.from('categories').select('*').eq('household_id', hid).order('sort').order('created_at');
+      if (!cats.error && !(cats.data ?? []).length) {
+        // 처음 쓰는 가족: 기본 분류 만들기
+        await supabase.rpc('seed_categories', { p_household: hid });
+        cats = await supabase.from('categories').select('*').eq('household_id', hid).order('sort').order('created_at');
+      }
+      if (!cats.error) {
+        const rows = (cats.data ?? []) as Category[];
+        applyCategories(rows);
+        setCategories(rows);
+      }
       const [cd, rr, cm] = await Promise.all([
         supabase.from('cards').select('*').eq('household_id', hid).order('created_at'),
         supabase.from('recurring_rules').select('*').eq('household_id', hid).order('day_of_month'),
@@ -279,6 +295,7 @@ export function useLedgerLoader(userId: string): LedgerState {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'loans', filter: `household_id=eq.${household.id}` }, () => reload())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'cards', filter: `household_id=eq.${household.id}` }, () => reload())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'recurring_rules', filter: `household_id=eq.${household.id}` }, () => reload())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'categories', filter: `household_id=eq.${household.id}` }, () => reload())
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'base_rates' }, () => reload())
       .subscribe();
     return () => {
@@ -304,6 +321,7 @@ export function useLedgerLoader(userId: string): LedgerState {
     cards,
     recurring,
     categoryMaps,
+    categories,
     cardUsage,
     cardBills,
     loans,
@@ -490,13 +508,78 @@ export async function deleteRecurring(id: string) {
   if (error) throw error;
 }
 
+// ---------- 분류 ----------
+
+/** 가족 분류를 앱 전체 분류 목록(groupOf, colorOf …)에 반영 */
+export function applyCategories(rows: Category[]) {
+  const build = (kind: 'expense' | 'income'): CategoryGroup[] => {
+    let extra = 0;
+    return rows
+      .filter((c) => c.kind === kind && c.minor === '')
+      .map((c) => ({
+        major: c.major,
+        color: c.color || EXTRA_COLORS[extra++ % EXTRA_COLORS.length],
+        fixed: c.fixed,
+        regular: c.regular,
+        system: c.system,
+        items: rows.filter((x) => x.kind === kind && x.major === c.major && x.minor !== '').map((x) => x.minor),
+      }));
+  };
+  setCategoryGroups(build('expense'), build('income'));
+}
+
+/** 대분류(minor 없음) 또는 소분류 추가 */
+export async function addCategory(householdId: string, kind: 'expense' | 'income', major: string, minor = '', color?: string | null) {
+  major = major.trim();
+  minor = minor.trim();
+  if (!major) throw new Error('이름을 입력해 주세요');
+  const { error } = await supabase
+    .from('categories')
+    .insert({ household_id: householdId, kind, major, minor, color: color ?? null, sort: minor ? 600 : 500 });
+  if (error) throw new Error(error.code === '23505' ? '이미 있는 이름이에요' : error.message);
+}
+
+/** 이름 바꾸기 — 내역·예산·규칙까지 함께 바뀐다. 같은 이름이 있으면 합쳐진다 */
+export async function renameCategory(
+  householdId: string,
+  kind: 'expense' | 'income',
+  major: string,
+  minor: string,
+  newMajor: string,
+  newMinor: string,
+): Promise<number> {
+  const { data, error } = await supabase.rpc('rename_category', {
+    p_household: householdId,
+    p_kind: kind,
+    p_major: major,
+    p_minor: minor,
+    p_new_major: newMajor,
+    p_new_minor: newMinor,
+  });
+  if (error) throw new Error(error.message);
+  return Number(data ?? 0);
+}
+
+/** 삭제 — 대분류는 내역을 미분류(수입은 기타수입)로, 소분류는 대분류만 남긴다 */
+export async function deleteCategory(householdId: string, kind: 'expense' | 'income', major: string, minor: string): Promise<number> {
+  const { data, error } = await supabase.rpc('delete_category', { p_household: householdId, p_kind: kind, p_major: major, p_minor: minor });
+  if (error) throw new Error(error.message);
+  return Number(data ?? 0);
+}
+
+/** 색·고정비 같은 설정 */
+export async function updateCategory(id: string, patch: Partial<Pick<Category, 'color' | 'fixed' | 'regular' | 'sort'>>) {
+  const { error } = await supabase.from('categories').update(patch).eq('id', id);
+  if (error) throw new Error(error.message);
+}
+
 // ---------- 뱅크샐러드 분류 연결표 ----------
 
 /** 연결을 저장하고, 이미 들어온 내역 중 아직 미분류인 것도 바꾼다 */
 export async function saveCategoryMap(householdId: string, bsCategory: string, major: string, minor: string | null) {
   const { error } = await supabase
     .from('category_maps')
-    .upsert({ household_id: householdId, bs_category: bsCategory, major, minor });
+    .upsert({ household_id: householdId, bs_category: bsCategory, bs_minor: '', major, minor });
   if (error) throw error;
   await supabase
     .from('transactions')
@@ -508,7 +591,7 @@ export async function saveCategoryMap(householdId: string, bsCategory: string, m
 }
 
 export async function deleteCategoryMap(householdId: string, bsCategory: string) {
-  await supabase.from('category_maps').delete().eq('household_id', householdId).eq('bs_category', bsCategory);
+  await supabase.from('category_maps').delete().eq('household_id', householdId).eq('bs_category', bsCategory).eq('bs_minor', '');
 }
 
 // ---------- 환불 ----------
