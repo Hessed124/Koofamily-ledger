@@ -1,13 +1,11 @@
-// 더보기의 작은 화면들: 태그 모아보기, 엑셀 내보내기, 뱅크샐러드 분류 연결표
+// 더보기의 작은 화면들: 태그 모아보기, 엑셀 내보내기
 import { useMemo, useState } from 'react';
 import { Download, Tag } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { deleteCategoryMap, fetchRange, saveCategoryMap, useLedger } from '../data';
-import { EXPENSE_GROUPS } from '../../supabase/functions/_shared/categories.ts';
+import { fetchRange, useLedger } from '../data';
 import { cardOf } from '../lib/cards';
 import { Transaction } from '../types';
 import { formatMan } from '../utils';
-import { Modal } from './Modal';
 
 // ---------- 태그 ----------
 
@@ -178,91 +176,3 @@ export function ExportExcel() {
   );
 }
 
-// ---------- 뱅크샐러드 분류 연결표 ----------
-
-export function CategoryMaps() {
-  const { household, transactions, privateTx, categoryMaps, reload } = useLedger();
-  const [editing, setEditing] = useState<string | null>(null);
-
-  const seen = useMemo(() => {
-    const m = new Map<string, { count: number; unclassified: number; majors: Map<string, number> }>();
-    for (const t of [...transactions, ...privateTx]) {
-      if (!t.bs_category || t.kind !== 'expense') continue;
-      const v = m.get(t.bs_category) ?? { count: 0, unclassified: 0, majors: new Map() };
-      v.count++;
-      if (t.major === '미분류') v.unclassified++;
-      v.majors.set(t.major, (v.majors.get(t.major) ?? 0) + 1);
-      m.set(t.bs_category, v);
-    }
-    for (const c of categoryMaps) if (!m.has(c.bs_category)) m.set(c.bs_category, { count: 0, unclassified: 0, majors: new Map() });
-    return [...m.entries()].sort((a, b) => b[1].unclassified - a[1].unclassified || b[1].count - a[1].count);
-  }, [transactions, privateTx, categoryMaps]);
-
-  return (
-    <div className="sub-screen">
-      <h2 className="serif">뱅크샐러드 분류 연결</h2>
-      <p className="muted small">
-        뱅크샐러드 분류 이름을 앱 분류에 한 번 연결하면, 다음 엑셀 가져오기부터 자동으로 바뀌어요. 이미 들어온 내역 중 "미분류"인 것도 함께 바뀌어요. 가게별로 직접 고친 분류가 있으면 그게 먼저예요.
-      </p>
-      {seen.length === 0 ? (
-        <div className="empty">뱅크샐러드 엑셀을 가져오면 여기에 분류 목록이 나와요.</div>
-      ) : (
-        <div className="list">
-          {seen.map(([bs, v]) => {
-            const map = categoryMaps.find((c) => c.bs_category === bs);
-            const top = [...v.majors.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-            return (
-              <div key={bs} className="list-item" onClick={() => setEditing(bs)} style={{ cursor: 'pointer' }}>
-                <div className="item-main">
-                  <div className="item-title">
-                    {bs}
-                    {v.unclassified > 0 && <span className="badge neg">미분류 {v.unclassified}</span>}
-                  </div>
-                  <div className="item-meta">
-                    {v.count}건 · 지금 {map ? `연결: ${map.major}` : top ? `대부분 ${top}` : '-'}
-                  </div>
-                </div>
-                <div className="item-amount">{map ? map.major : '연결'}</div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-      {editing && household && (
-        <Modal title={`"${editing}" 연결`} onClose={() => setEditing(null)}>
-          <div className="form">
-            <div className="quick-chips">
-              {EXPENSE_GROUPS.filter((g) => g.major !== '미분류').map((g) => (
-                <button
-                  key={g.major}
-                  type="button"
-                  className={`quick-chip ${categoryMaps.find((c) => c.bs_category === editing)?.major === g.major ? 'active' : ''}`}
-                  onClick={async () => {
-                    await saveCategoryMap(household.id, editing, g.major, null);
-                    await reload();
-                    setEditing(null);
-                  }}
-                >
-                  {g.major}
-                </button>
-              ))}
-            </div>
-            {categoryMaps.some((c) => c.bs_category === editing) && (
-              <button
-                type="button"
-                className="btn"
-                onClick={async () => {
-                  await deleteCategoryMap(household.id, editing);
-                  await reload();
-                  setEditing(null);
-                }}
-              >
-                연결 해제
-              </button>
-            )}
-          </div>
-        </Modal>
-      )}
-    </div>
-  );
-}

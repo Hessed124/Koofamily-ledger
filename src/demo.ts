@@ -1,7 +1,8 @@
 // 개발용 데모 데이터: http://localhost:5173/?demo
 // 로그인·Supabase 없이 화면을 확인할 때만 쓴다. 운영 빌드에서는 쓰지 않는다.
 import { LedgerState } from './data';
-import { BaseRate, Budget, Card, CardBill, CardUsage, Loan, Member, RecurringRule, Transaction } from './types';
+import { BaseRate, Budget, Card, CardBill, CardUsage, Category, Loan, Member, RecurringRule, Transaction } from './types';
+import { EXPENSE_GROUPS, INCOME_GROUPS } from '../supabase/functions/_shared/categories.ts';
 import { cardOf, firstBillMonth } from './lib/cards';
 import { monthKey, shiftMonth, txMonth } from './utils';
 
@@ -52,20 +53,20 @@ function build(): Transaction[] {
   };
 
   const variable: [string, string, string, number, number][] = [
-    ['스타벅스', '카페', '커피', 5600, 0.5],
-    ['메가커피', '카페', '커피', 2500, 0.3],
+    ['스타벅스', '카페/간식', '커피/음료', 5600, 0.5],
+    ['메가커피', '카페/간식', '커피/음료', 2500, 0.3],
     ['배달의민족', '식비', '배달', 28000, 0.35],
-    ['이마트', '식비', '장보기', 85000, 0.12],
-    ['컬리', '식비', '장보기', 46000, 0.1],
+    ['이마트', '식비', '식재료(오프라인)', 85000, 0.12],
+    ['컬리', '식비', '식재료(오프라인)', 46000, 0.1],
     ['김밥천국', '식비', '외식', 12000, 0.15],
-    ['쿠팡', '쇼핑', '온라인', 32000, 0.25],
+    ['쿠팡', '쇼핑', '온라인쇼핑', 32000, 0.25],
     ['GS25', '식비', '간식', 4800, 0.3],
     ['카카오T', '교통', '택시', 13000, 0.12],
-    ['SK에너지', '교통', '주유', 70000, 0.06],
+    ['SK에너지', '자동차', '주유', 70000, 0.06],
     ['다이소', '생활', '다이소', 9000, 0.08],
-    ['올리브영', '생활', '미용', 27000, 0.06],
-    ['CGV', '여가·여행', '문화·공연', 30000, 0.03],
-    ['약국', '의료·건강', '약국', 8500, 0.05],
+    ['올리브영', '미용', '미용실', 27000, 0.06],
+    ['CGV', '문화/여가', '영화/공연', 30000, 0.03],
+    ['약국', '의료/건강', '약국', 8500, 0.05],
   ];
 
   for (let mo = 3; mo >= 0; mo--) {
@@ -83,7 +84,7 @@ function build(): Transaction[] {
     add(new Date(y, m, 1, 9, 0), { amount: 500_000, merchant: '아내 용돈', major: '용돈', minor: '아내', owner_user_id: A, fixed: true, recurring_id: 'rec-a', source: 'manual' });
     add(new Date(y, m, 1, 9, 0), { amount: 500_000, merchant: '남편 용돈', major: '용돈', minor: '남편', owner_user_id: B, fixed: true, recurring_id: 'rec-b', source: 'manual' });
     // 아내 용돈 지출 (숨김 — 아내 폰에서만 보임)
-    for (const [d, merchant, major, amount] of [[3, '네일샵', '생활', 55_000], [9, '친구 모임', '식비', 42_000], [11, '교보문고', '자녀·교육', 18_000]] as [number, string, string, number][])
+    for (const [d, merchant, major, amount] of [[3, '네일샵', '생활', 55_000], [9, '친구 모임', '식비', 42_000], [11, '교보문고', '교육/학습', 18_000]] as [number, string, string, number][])
       if (d <= days) add(new Date(y, m, d, 19, 0), { amount, merchant, major, owner_user_id: A, private: true, method: '카카오뱅크' });
     // 사업 (아내)
     for (const [d, amt] of [[3, 1_850_000], [11, 2_400_000], [19, 1_300_000], [27, 2_100_000]] as [number, number][])
@@ -92,16 +93,16 @@ function build(): Transaction[] {
       if (d <= days) add(new Date(y, m, d, 15, 0), { business: true, amount: amt, major: '사업지출', merchant, owner_user_id: A, method: '기업은행' });
     // 고정비
     const fixed: [number, string, string, string, number][] = [
-      [1, '아파트관리비', '주거·통신', '월세·관리비', 320000],
-      [5, 'SK텔레콤', '주거·통신', '통신비', 89000],
-      [12, '삼성화재', '보험·금융', '보험료', 210000],
-      [15, '넷플릭스', '구독', 'OTT', 17000],
-      [15, '쿠팡와우', '구독', '멤버십', 7890],
-      [21, '유튜브 프리미엄', '구독', '음악', 14900],
+      [1, '아파트관리비', '주거/통신', '관리비', 320000],
+      [5, 'SK텔레콤', '주거/통신', '휴대폰', 89000],
+      [12, '삼성화재', '금융', '보험', 210000],
+      [15, '넷플릭스', '문화/여가', '구독', 17000],
+      [15, '쿠팡와우', '문화/여가', '구독', 7890],
+      [21, '유튜브 프리미엄', '문화/여가', '구독', 14900],
     ];
     // 주담대: 지난달은 알림으로 들어와 지출로 잡힌 상태(정리 대상), 그 전은 상환으로 기록된 상태
     if (20 <= days && mo === 1)
-      add(new Date(y, m, 20, 8, 40), { amount: 1_540_000, merchant: '신한은행 대출', major: '보험·금융', minor: '대출이자', fixed: true });
+      add(new Date(y, m, 20, 8, 40), { amount: 1_540_000, merchant: '신한은행 대출', major: '금융', minor: '이자/대출', fixed: true });
     else if (20 <= days)
       add(new Date(y, m, 20, 8, 40), {
         kind: 'repayment', amount: 1_540_000, merchant: '신한은행', major: '대출상환', minor: '주택담보대출', fixed: true,
@@ -114,7 +115,7 @@ function build(): Transaction[] {
     for (let d = 1; d <= days; d++) {
       for (const [merchant, major, minor, base, p] of variable) {
         // 이번 달은 배달·카페를 더 많이 쓰는 걸로
-        const boost = mo === 0 && (major === '카페' || minor === '배달') ? 1.6 : 1;
+        const boost = mo === 0 && (major === '카페/간식' || minor === '배달') ? 1.6 : 1;
         if (r() < p * boost) {
           const amount = Math.round((base * (0.7 + r() * 0.6)) / 100) * 100;
           add(new Date(y, m, d, 8 + Math.floor(r() * 13), Math.floor(r() * 60)), { amount, merchant, major, minor });
@@ -126,12 +127,12 @@ function build(): Transaction[] {
   const y = now.getFullYear();
   const mm = now.getMonth();
   if (now.getDate() >= 12) {
-    add(new Date(y, mm, 12, 14, 3), { amount: 400_000, merchant: '트레이더스', major: '식비', minor: '장보기', owner_user_id: A, installment_months: 3 });
+    add(new Date(y, mm, 12, 14, 3), { amount: 400_000, merchant: '트레이더스', major: '식비', minor: '식재료(오프라인)', owner_user_id: A, installment_months: 3 });
   }
-  add(new Date(y, mm - 1, 3, 20, 0), { amount: 1_200_000, merchant: 'LG전자', major: '쇼핑', minor: '가전·가구', owner_user_id: B, installment_months: 6 });
+  add(new Date(y, mm - 1, 3, 20, 0), { amount: 1_200_000, merchant: 'LG전자', major: '쇼핑', minor: '가구/가전/홈데코', owner_user_id: B, installment_months: 6 });
   const orig = out.find((t) => t.merchant === '쿠팡' && txMonth(t.occurred_at) === monthKey());
   if (orig) add(new Date(new Date(orig.occurred_at).getTime() + 86400_000), { kind: 'refund', amount: Math.round(orig.amount / 2 / 100) * 100, merchant: '쿠팡', major: orig.major, minor: orig.minor, owner_user_id: orig.owner_user_id, refund_of: orig.id });
-  for (const [d, merchant, major, minor, amount] of [[14, '제주항공', '여가·여행', '여행', 320_000], [15, '제주 펜션', '여가·여행', '숙박', 450_000], [15, '흑돼지 식당', '식비', '외식', 96_000], [16, '렌터카', '교통', null, 120_000]] as [number, string, string, string | null, number][])
+  for (const [d, merchant, major, minor, amount] of [[14, '제주항공', '여행/숙박', '여행', 320_000], [15, '제주 펜션', '여행/숙박', '숙박', 450_000], [15, '흑돼지 식당', '식비', '외식', 96_000], [16, '렌터카', '교통', null, 120_000]] as [number, string, string, string | null, number][])
     add(new Date(y, mm - 1, d, 12, 0), { amount, merchant, major, minor, owner_user_id: B, tags: ['제주여행'] });
   // 대출 출금 알림이 '대출상환'으로만 들어오고 어느 대출인지 모르는 내역
   if (now.getDate() >= 5)
@@ -151,7 +152,7 @@ const cards: Card[] = [
 const recurring: RecurringRule[] = [
   { id: 'rec-a', household_id: HID, owner_user_id: A, name: '아내 용돈', kind: 'expense', amount: 500_000, major: '용돈', minor: '아내', day_of_month: 1, fixed: true, business: false, start_month: '2026-01-01', end_month: null, last_generated: null, active: true },
   { id: 'rec-b', household_id: HID, owner_user_id: B, name: '남편 용돈', kind: 'expense', amount: 500_000, major: '용돈', minor: '남편', day_of_month: 1, fixed: true, business: false, start_month: '2026-01-01', end_month: null, last_generated: null, active: true },
-  { id: 'rec-c', household_id: HID, owner_user_id: null, name: '첫째 학원비', kind: 'expense', amount: 280_000, major: '자녀·교육', minor: '학원', day_of_month: 25, fixed: true, business: false, start_month: '2026-03-01', end_month: null, last_generated: null, active: true },
+  { id: 'rec-c', household_id: HID, owner_user_id: null, name: '첫째 학원비', kind: 'expense', amount: 280_000, major: '교육/학습', minor: '학원/강의', day_of_month: 25, fixed: true, business: false, start_month: '2026-03-01', end_month: null, last_generated: null, active: true },
 ];
 
 /** 서버의 card_usage / card_bills 를 데모에서 흉내 */
@@ -236,9 +237,21 @@ for (const [d, r] of [['2025-07-01', 2.53], ['2025-10-01', 2.6], ['2026-01-01', 
 
 const budgets: Budget[] = [
   { household_id: HID, major: '식비', monthly_amount: 900_000 },
-  { household_id: HID, major: '카페', monthly_amount: 100_000 },
+  { household_id: HID, major: '카페/간식', monthly_amount: 100_000 },
   { household_id: HID, major: '쇼핑', monthly_amount: 300_000 },
 ];
+
+function demoCategories(): Category[] {
+  const out: Category[] = [];
+  let sort = 0;
+  for (const [kind, groups] of [['expense', EXPENSE_GROUPS], ['income', INCOME_GROUPS]] as const)
+    for (const g of groups) {
+      const base = { household_id: HID, kind, fixed: false, regular: false, system: false, color: null as string | null };
+      out.push({ ...base, id: `c-${kind}-${g.major}`, major: g.major, minor: '', color: g.color, fixed: !!g.fixed, regular: !!g.regular, system: !!g.system, sort: sort++ });
+      for (const m of g.items) out.push({ ...base, id: `c-${kind}-${g.major}-${m}`, major: g.major, minor: m, sort: sort++ });
+    }
+  return out;
+}
 
 export function demoLedger(): LedgerState {
   const all = build();
@@ -251,6 +264,7 @@ export function demoLedger(): LedgerState {
     cards,
     recurring,
     categoryMaps: [],
+    categories: demoCategories(),
     ...demoCardStats(all),
     loans,
     overrides: [],

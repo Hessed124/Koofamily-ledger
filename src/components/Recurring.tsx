@@ -79,7 +79,7 @@ export function RecurringForm({
   const [name, setName] = useState(base.name ?? '');
   const [kind, setKind] = useState<RecurringRule['kind']>(base.kind ?? 'expense');
   const [amount, setAmount] = useState(base.amount ? String(base.amount) : '');
-  const [major, setMajor] = useState(base.major ?? '보험·금융');
+  const [major, setMajor] = useState(base.major ?? '금융');
   const [day, setDay] = useState(String(base.day_of_month ?? 25));
   const [fixed, setFixed] = useState(base.fixed ?? true);
   const [business, setBusiness] = useState(base.business ?? false);

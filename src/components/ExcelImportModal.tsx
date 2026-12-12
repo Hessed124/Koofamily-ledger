@@ -1,7 +1,8 @@
 import { ChangeEvent, FormEvent, useState } from 'react';
 import { supabase } from '../supabase';
 import { useLedger } from '../data';
-import { ImportRow, MerchantRule, NeedPasswordError, parseBanksaladFile } from '../lib/banksalad';
+import { ImportRow, MerchantRule, NeedPasswordError, bsMapKey, parseBanksaladFile } from '../lib/banksalad';
+import { hasCategory, groupOf } from '../../supabase/functions/_shared/categories.ts';
 import { formatKRWBare, formatMan, txMonth } from '../utils';
 import { Modal } from './Modal';
 
@@ -37,7 +38,7 @@ export function ExcelImportModal({ onClose }: { onClose: () => void }) {
             myId: userId,
             existing: [...transactions, ...privateTx],
             rules: await loadRules(),
-            categoryMaps: new Map(categoryMaps.map((c) => [c.bs_category, { major: c.major, minor: c.minor }])),
+            categoryMaps: new Map(categoryMaps.map((c) => [bsMapKey(c.bs_category, c.bs_minor), { major: c.major, minor: c.minor }])),
             cards,
           },
           pw,
@@ -81,11 +82,27 @@ export function ExcelImportModal({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setError(null);
     try {
+      // 뱅크샐러드에서 처음 보는 분류는 가족 분류에 추가
+      const add = new Map<string, { kind: 'expense' | 'income'; major: string; minor: string }>();
+      for (const r of [...target, ...replace]) {
+        if (r.kind !== 'expense' && r.kind !== 'income') continue;
+        const k = r.kind;
+        if (!hasCategory(r.major, k)) add.set(`${k}|${r.major}|`, { kind: k, major: r.major, minor: '' });
+        if (r.minor && !(hasCategory(r.major, k) && groupOf(r.major, k).items.includes(r.minor)))
+          add.set(`${k}|${r.major}|${r.minor}`, { kind: k, major: r.major, minor: r.minor });
+      }
+      if (add.size) {
+        const { error } = await supabase.from('categories').upsert(
+          [...add.values()].map((c) => ({ ...c, household_id: household.id, sort: c.minor ? 601 : 600 })),
+          { onConflict: 'household_id,kind,major,minor', ignoreDuplicates: true },
+        );
+        if (error) throw error;
+      }
       // 반복 거래로 미리 들어간 자동이체는 엑셀 금액으로 맞춘다
       for (const r of replace) {
         const { error } = await supabase
           .from('transactions')
-          .update({ amount: r.amount, occurred_at: r.occurred_at, method: r.method, bs_category: r.bs_category })
+          .update({ amount: r.amount, occurred_at: r.occurred_at, method: r.method, bs_category: r.bs_category, bs_minor: r.bs_minor })
           .eq('id', r.replaceId!);
         if (error) throw error;
       }
