@@ -92,14 +92,16 @@ export function Transactions({ month, setMonth, initialTag }: ScreenProps & { in
   const [filter, setFilter] = useState<Filter>('all');
   const [tag, setTag] = useState<string | null>(initialTag ?? null);
   const [query, setQuery] = useState('');
-  // 날짜: 고른 하루만. 비우면 이 달 전체
-  const [day, setDay] = useState('');
+  // 날짜: 하루(from 만) 또는 기간(from~to). 비우면 이 달 전체
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   // 분류: "expense|식비" 처럼 종류|대분류
   const [cat, setCat] = useState('');
   const [sub, setSub] = useState('');
   // 달을 넘기면 고른 날짜는 풀기
   useEffect(() => {
-    setDay('');
+    setFrom('');
+    setTo('');
   }, [month]);
   const [editing, setEditing] = useState<Transaction | null | 'new'>(null);
   const [importing, setImporting] = useState(false);
@@ -123,7 +125,10 @@ export function Transactions({ month, setMonth, initialTag }: ScreenProps & { in
       if (tag) {
         if (!(t.tags ?? []).includes(tag)) return false;
       } else if (txMonth(t.occurred_at) !== month) return false;
-      if (day && localYmd(t.occurred_at) !== day) return false;
+      if (from) {
+        const d = localYmd(t.occurred_at);
+        if (d < from || d > (to || from)) return false;
+      }
       if (cat) {
         const [ck, cm] = cat.split('|');
         const tk = t.kind === 'income' ? 'income' : t.kind === 'expense' || t.kind === 'refund' ? 'expense' : null;
@@ -142,7 +147,7 @@ export function Transactions({ month, setMonth, initialTag }: ScreenProps & { in
       if (q && !`${t.merchant} ${t.major} ${t.minor ?? ''} ${t.memo ?? ''} ${(t.tags ?? []).join(' ')}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [transactions, month, filter, query, userId, tag, day, cat, sub]);
+  }, [transactions, month, filter, query, userId, tag, from, to, cat, sub]);
 
   const byDay = useMemo(() => {
     const m = new Map<string, Transaction[]>();
@@ -191,11 +196,17 @@ export function Transactions({ month, setMonth, initialTag }: ScreenProps & { in
         <input
           type="date"
           aria-label="날짜"
-          value={day}
+          value={from}
           min={tag ? undefined : `${month}-01`}
           max={tag ? undefined : monthEnd(month)}
-          onChange={(e) => setDay(e.target.value)}
+          onChange={(e) => {
+            setFrom(e.target.value);
+            if (to && e.target.value > to) setTo('');
+          }}
         />
+        {from && (
+          <input type="date" aria-label="까지" value={to} min={from} max={tag ? undefined : monthEnd(month)} onChange={(e) => setTo(e.target.value)} />
+        )}
         <select
           aria-label="분류"
           value={cat}
@@ -232,11 +243,12 @@ export function Transactions({ month, setMonth, initialTag }: ScreenProps & { in
           </select>
         )}
       </div>
-      {(day || cat) && (
+      {(from || cat) && (
         <div className="filter-bar">
-          {day && (
-            <button className="picker-chip" onClick={() => setDay('')}>
-              {day.slice(5).replace('-', '/')} <X size={12} />
+          {from && (
+            <button className="picker-chip" onClick={() => (setFrom(''), setTo(''))}>
+              {from.slice(5).replace('-', '/')}
+              {to && to !== from ? ` ~ ${to.slice(5).replace('-', '/')}` : ''} <X size={12} />
             </button>
           )}
           {cat && (
@@ -287,7 +299,7 @@ export function Transactions({ month, setMonth, initialTag }: ScreenProps & { in
 
       {byDay.length === 0 ? (
         <div className="empty">
-          {day || cat ? '고른 날짜·분류의 내역이 없어요.' : tag ? '이 태그의 내역이 없어요.' : '이 달의 내역이 없어요.'}
+          {from || cat ? '고른 날짜·분류의 내역이 없어요.' : tag ? '이 태그의 내역이 없어요.' : '이 달의 내역이 없어요.'}
           <br />
           <button className="btn" style={{ marginTop: 12 }} onClick={() => setImporting(true)}>
             <FileSpreadsheet size={16} /> 뱅크샐러드 내역 가져오기

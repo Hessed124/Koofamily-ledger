@@ -9,6 +9,7 @@ import {
   EXPENSE_GROUPS,
   INCOME_GROUPS,
   categorize,
+  colorOf,
   groupOf,
 } from '../../supabase/functions/_shared/categories.ts';
 import { Kind, Transaction } from '../types';
@@ -26,7 +27,7 @@ export interface TxPreset {
 const INSTALLMENT_CHOICES = [2, 3, 4, 5, 6, 10, 12];
 
 export function TransactionForm({ tx, onClose, preset }: { tx: Transaction | null; onClose: () => void; preset?: TxPreset }) {
-  const { household, userId, members, cards, transactions, privateTx } = useLedger();
+  const { household, userId, members, cards, transactions, privateTx, removeTx } = useLedger();
   const loanItems = useLoanSummaries().filter((i) => !i.loan.closed);
   const [loanId, setLoanId] = useState(tx?.loan_id ?? '');
   const [pPart, setPPart] = useState(tx?.principal_part != null ? String(tx.principal_part) : '');
@@ -37,6 +38,8 @@ export function TransactionForm({ tx, onClose, preset }: { tx: Transaction | nul
   const [merchant, setMerchant] = useState(tx?.merchant ?? '');
   const [major, setMajor] = useState(tx?.major ?? (preset?.kind === 'income' ? '급여' : '식비'));
   const [minor, setMinor] = useState(tx?.minor ?? '');
+  /** 분류 고르는 칸을 펼쳤는지 (새 내역은 처음부터 펼침) */
+  const [picking, setPicking] = useState(!tx);
   const [when, setWhen] = useState(toLocalInput(tx?.occurred_at ?? new Date().toISOString()));
   const [owner, setOwner] = useState(tx?.owner_user_id ?? userId);
   const [fixed, setFixed] = useState(tx?.fixed ?? false);
@@ -82,6 +85,8 @@ export function TransactionForm({ tx, onClose, preset }: { tx: Transaction | nul
     setMajor(m);
     setMinor('');
     if (kind === 'expense') setFixed(!!groupOf(m).fixed);
+    // 소분류가 없으면 바로 접기
+    if (!groupOf(m, kind === 'income' ? 'income' : 'expense').items.length) setPicking(false);
   };
 
   const onMerchantBlur = () => {
@@ -230,6 +235,7 @@ export function TransactionForm({ tx, onClose, preset }: { tx: Transaction | nul
     setBusy(true);
     try {
       await deleteTransaction(tx.id);
+      removeTx(tx.id);
       onClose();
     } finally {
       setBusy(false);
@@ -353,31 +359,51 @@ export function TransactionForm({ tx, onClose, preset }: { tx: Transaction | nul
 
         {(kind === 'expense' || kind === 'income') && !business && (
           <>
-            <div className="field-label">카테고리</div>
-            <div className="quick-chips">
-              {groups.map((g) => (
-                <button
-                  type="button"
-                  key={g.major}
-                  className={`quick-chip ${major === g.major ? 'active' : ''}`}
-                  onClick={() => pickMajor(g.major)}
-                >
-                  {g.major}
-                </button>
-              ))}
-            </div>
-            {group && group.items.length > 0 && (
-              <div className="quick-chips">
-                {group.items.map((m) => (
-                  <button
-                    type="button"
-                    key={m}
-                    className={`quick-chip small ${minor === m ? 'active' : ''}`}
-                    onClick={() => setMinor(minor === m ? '' : m)}
-                  >
-                    {m}
-                  </button>
-                ))}
+            <div className="field-label">분류</div>
+            <button type="button" className="cat-pick-summary" onClick={() => setPicking(!picking)}>
+              <span className="legend-dot" style={{ background: colorOf(major, kind === 'income' ? 'income' : 'expense') }} />
+              <span className="cat-pick-name">
+                {major}
+                {minor ? <span className="muted"> › {minor}</span> : null}
+              </span>
+              <span className="link-btn">{picking ? '접기' : '바꾸기'}</span>
+            </button>
+            {picking && (
+              <div className="cat-pick">
+                <div className="cat-pick-label">대분류</div>
+                <div className="cat-pick-grid">
+                  {groups.map((g) => (
+                    <button
+                      type="button"
+                      key={g.major}
+                      className={`cat-pick-btn ${major === g.major ? 'active' : ''}`}
+                      onClick={() => pickMajor(g.major)}
+                    >
+                      <span className="legend-dot" style={{ background: g.color }} />
+                      {g.major}
+                    </button>
+                  ))}
+                </div>
+                {group && group.items.length > 0 && (
+                  <>
+                    <div className="cat-pick-label">{major} 소분류</div>
+                    <div className="cat-pick-grid">
+                      <button type="button" className={`cat-pick-btn ${!minor ? 'active' : ''}`} onClick={() => (setMinor(''), setPicking(false))}>
+                        선택 안 함
+                      </button>
+                      {group.items.map((m) => (
+                        <button
+                          type="button"
+                          key={m}
+                          className={`cat-pick-btn ${minor === m ? 'active' : ''}`}
+                          onClick={() => (setMinor(m), setPicking(false))}
+                        >
+                          {m}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </>

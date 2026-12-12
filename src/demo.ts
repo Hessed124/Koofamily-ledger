@@ -278,5 +278,6 @@ export function demoLedger(): LedgerState {
     loaded: true,
     userId: A,
     reload: async () => {},
+    removeTx: () => {},
   };
 }
