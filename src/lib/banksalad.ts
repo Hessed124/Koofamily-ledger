@@ -3,6 +3,10 @@
 import * as XLSX from 'xlsx';
 import { categorize, groupOf, mapBanksaladCategory } from '../../supabase/functions/_shared/categories.ts';
 import { Kind, Transaction } from '../types';
+import { decryptXlsx, isEncryptedOffice } from './decryptXlsx';
+
+/** 비밀번호가 필요한 파일 */
+export class NeedPasswordError extends Error {}
 
 export interface ImportRow {
   occurred_at: string;
@@ -64,18 +68,14 @@ export async function parseBanksaladFile(
   ownerId: string,
   existing: Transaction[],
   rules: Map<string, { major: string; minor: string | null; fixed: boolean }>,
+  password?: string,
 ): Promise<ImportRow[]> {
-  const buf = await file.arrayBuffer();
-  let wb: XLSX.WorkBook;
-  try {
-    wb = XLSX.read(buf, { type: 'array', cellDates: true });
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    if (/password|encrypt/i.test(msg)) {
-      throw new Error('비밀번호가 걸린 파일이에요. 엑셀에서 열어 비밀번호를 풀고 다시 저장한 뒤 올려 주세요.');
-    }
-    throw e;
+  let buf = await file.arrayBuffer();
+  if (isEncryptedOffice(buf)) {
+    if (!password) throw new NeedPasswordError('비밀번호가 걸린 파일이에요.');
+    buf = await decryptXlsx(buf, password);
   }
+  const wb = XLSX.read(buf, { type: 'array', cellDates: true });
 
   // 머리글에 날짜와 금액이 있는 시트·행을 찾는다 (뱅크샐러드는 "가계부 내역" 시트)
   for (const name of wb.SheetNames) {

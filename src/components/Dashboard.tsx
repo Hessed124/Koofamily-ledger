@@ -8,10 +8,13 @@ import { DonutChart } from './DonutChart';
 import { MonthNav, ScreenProps } from './MonthNav';
 import { InsightCard } from './Feedback';
 import { TxRow } from './Transactions';
+import { ExcelImportModal } from './ExcelImportModal';
+import { FileSpreadsheet } from 'lucide-react';
 
 export function Dashboard({ month, setMonth, goto }: ScreenProps) {
   const { transactions, budgets, members } = useLedger();
   const [hover, setHover] = useState<number | null>(null);
+  const [importing, setImporting] = useState(false);
 
   const cur = useMemo(() => summarize(transactions, month), [transactions, month]);
   // 진행 중인 달은 지난달 "같은 날짜까지"와 비교
@@ -165,7 +168,11 @@ export function Dashboard({ month, setMonth, goto }: ScreenProps) {
           <div className="empty">
             아직 내역이 없어요.
             <br />
-            설정에서 알림 연동을 켜거나 뱅크샐러드 엑셀을 가져와 주세요.
+            지금까지 뱅크샐러드에 쌓인 내역부터 가져와 볼까요?
+            <br />
+            <button className="btn primary" style={{ marginTop: 12 }} onClick={() => setImporting(true)}>
+              <FileSpreadsheet size={16} /> 뱅크샐러드 내역 가져오기
+            </button>
           </div>
         ) : (
           <div className="list">
@@ -175,6 +182,7 @@ export function Dashboard({ month, setMonth, goto }: ScreenProps) {
           </div>
         )}
       </div>
+      {importing && <ExcelImportModal onClose={() => setImporting(false)} />}
     </div>
   );
 }

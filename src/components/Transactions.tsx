@@ -6,6 +6,7 @@ import { Transaction } from '../types';
 import { formatDay, formatKRWBare, formatTime, txMonth } from '../utils';
 import { MonthNav, ScreenProps } from './MonthNav';
 import { TransactionForm } from './TransactionForm';
+import { ExcelImportModal } from './ExcelImportModal';
 
 const SOURCE_ICON = { notification: Bell, banksalad: FileSpreadsheet, manual: Pencil } as const;
 
@@ -50,6 +51,7 @@ export function Transactions({ month, setMonth }: ScreenProps) {
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<Transaction | null | 'new'>(null);
+  const [importing, setImporting] = useState(false);
 
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -80,9 +82,14 @@ export function Transactions({ month, setMonth }: ScreenProps) {
     <div className="screen">
       <div className="screen-header">
         <h1 className="serif">내역</h1>
-        <button className="btn primary" onClick={() => setEditing('new')}>
-          <Plus size={16} /> 추가
-        </button>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <button className="btn" onClick={() => setImporting(true)}>
+            <FileSpreadsheet size={16} /> 뱅크샐러드
+          </button>
+          <button className="btn primary" onClick={() => setEditing('new')}>
+            <Plus size={16} /> 추가
+          </button>
+        </div>
       </div>
       <MonthNav month={month} setMonth={setMonth} />
 
@@ -116,7 +123,13 @@ export function Transactions({ month, setMonth }: ScreenProps) {
       </div>
 
       {byDay.length === 0 ? (
-        <div className="empty">이 달의 내역이 없어요.</div>
+        <div className="empty">
+          이 달의 내역이 없어요.
+          <br />
+          <button className="btn" style={{ marginTop: 12 }} onClick={() => setImporting(true)}>
+            <FileSpreadsheet size={16} /> 뱅크샐러드 내역 가져오기
+          </button>
+        </div>
       ) : (
         byDay.map(([day, items]) => (
           <div key={day} className="day-group">
@@ -135,6 +148,7 @@ export function Transactions({ month, setMonth }: ScreenProps) {
         ))
       )}
 
+      {importing && <ExcelImportModal onClose={() => setImporting(false)} />}
       {editing && <TransactionForm tx={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
     </div>
   );
