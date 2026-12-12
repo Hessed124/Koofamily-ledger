@@ -1577,3 +1577,12 @@ input, button, select, textarea {
 .year-bar-pair { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 2px; }
 .year-bar-pair div { width: 40%; border-radius: 3px 3px 0 0; min-height: 1px; }
 .year-bar span { font-size: 10px; color: var(--ink-soft); }
+
+/* 가산금리 +/− 부호 버튼 */
+.sign-input { display: flex; gap: 6px; align-items: stretch; }
+.sign-input input { flex: 1; min-width: 0; }
+.sign-btn {
+  width: 44px; flex: none; border: 1px solid var(--line); border-radius: 10px; background: var(--card);
+  font-size: 20px; font-weight: 700; color: var(--pos); cursor: pointer; font-family: inherit;
+}
+.sign-btn.neg { color: var(--neg); background: var(--bg-elevated); }
