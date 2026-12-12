@@ -1616,3 +1616,12 @@ input, button, select, textarea {
 /* ---------- 도넛 소분류 펼치기 ---------- */
 .donut-legend li.minor-break { grid-template-columns: none; margin: 0 0 8px 22px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .minor-break .row { display: flex; justify-content: space-between; font-size: 13px; color: var(--ink-soft); }
+
+/* ---------- 내역 수정: 대분류 → 소분류 ---------- */
+.cat-pick-summary { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line, rgba(0,0,0,.1)); background: var(--card); color: var(--ink); font-size: 15px; cursor: pointer; text-align: left; }
+.cat-pick-summary .cat-pick-name { flex: 1; font-weight: 600; }
+.cat-pick { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 12px; background: var(--bg-elevated); }
+.cat-pick-label { font-size: 12px; color: var(--ink-soft); margin-top: 4px; }
+.cat-pick-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.cat-pick-btn { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 9px 4px; border-radius: 10px; border: 1px solid transparent; background: var(--card); color: var(--ink); font-size: 13px; cursor: pointer; word-break: keep-all; text-align: center; line-height: 1.2; }
+.cat-pick-btn.active { border-color: var(--ink); font-weight: 700; }

@@ -50,6 +50,8 @@ export interface LedgerState {
   loaded: boolean;
   userId: string;
   reload: () => Promise<void>;
+  /** 지운 내역을 화면에서 바로 뺀다 */
+  removeTx: (id: string) => void;
 }
 
 export const LedgerContext = createContext<LedgerState | null>(null);
@@ -303,6 +305,12 @@ export function useLedgerLoader(userId: string): LedgerState {
     };
   }, [household, reload, scheduleStats]);
 
+  const removeTx = useCallback((id: string) => {
+    setTransactions((prev) => prev.map((t) => (t.refund_of === id ? { ...t, refund_of: null } : t)).filter((t) => t.id !== id));
+    setLoanTxAll((prev) => prev.filter((t) => t.id !== id));
+    scheduleStats();
+  }, [scheduleStats]);
+
   const shared = useMemo(() => transactions.filter((t) => !t.private), [transactions]);
   const privateTx = useMemo(() => transactions.filter((t) => t.private && t.owner_user_id === userId), [transactions, userId]);
   // 대출 상환 기록: 13개월 안은 실시간 목록을, 그 밖은 처음 불러온 전체 목록을 쓴다
@@ -334,6 +342,7 @@ export function useLedgerLoader(userId: string): LedgerState {
     loaded,
     userId,
     reload,
+    removeTx,
   };
 }
 
