@@ -28,6 +28,7 @@ export function LoanForm({ loan, onClose }: { loan: Loan | null; onClose: () => 
   const [resetMonths, setResetMonths] = useState(loan?.reset_months ?? 6);
   const [baseFloor, setBaseFloor] = useState(loan?.base_floor != null ? String(loan.base_floor) : '');
   const [payroll, setPayroll] = useState(loan?.payroll_deduction ?? false);
+  const [business, setBusiness] = useState(loan?.business ?? false);
   const [closed, setClosed] = useState(loan?.closed ?? false);
   const [memo, setMemo] = useState(loan?.memo ?? '');
   const [busy, setBusy] = useState(false);
@@ -58,10 +59,11 @@ export function LoanForm({ loan, onClose }: { loan: Loan | null; onClose: () => 
       reset_months: rateType === 'fixed' ? null : baseIndex === 'pubfund' ? 3 : resetMonths,
       base_floor: rateType !== 'fixed' && baseIndex !== 'manual' && baseFloor ? num(baseFloor) : null,
       payroll_deduction: payroll,
+      business,
       closed,
       memo: memo.trim() || null,
     };
-  }, [principal, termYears, startDate, loan, household, owner, name, lender, graceMonths, method, interval, payDay, rateType, fixedRate, fixedYears, baseIndex, spread, resetMonths, baseFloor, payroll, closed, memo]);
+  }, [principal, termYears, startDate, loan, household, owner, name, lender, graceMonths, method, interval, payDay, rateType, fixedRate, fixedYears, baseIndex, spread, resetMonths, baseFloor, payroll, business, closed, memo]);
 
   const preview = useMemo(() => (draft ? buildSchedule(draft, baseRates, [], []) : null), [draft, baseRates]);
   const latestBase = baseRates
@@ -301,6 +303,15 @@ export function LoanForm({ loan, onClose }: { loan: Loan | null; onClose: () => 
         {payroll && (
           <p className="muted small" style={{ margin: '-6px 0 0' }}>
             사학연금·공무원연금 대여처럼 급여에서 원리금이 빠지고 들어오는 대출이에요. 월급이 이미 공제 후 금액으로 들어오니 지출·상환으로 따로 잡지 않고, 다가오는 결제에서도 빠져요. 잔액과 이자는 계속 계산돼요.
+          </p>
+        )}
+        <label className="checkbox-row">
+          <input type="checkbox" checked={business} onChange={(e) => setBusiness(e.target.checked)} />
+          사업용 대출 (납부일만 보기)
+        </label>
+        {business && (
+          <p className="muted small" style={{ margin: '-6px 0 0' }}>
+            사업 가계부에서 따로 관리하는 대출이에요. 여기서는 다음 납부일과 거치(이자만)·원리금 여부만 보여주고, 남은 원금 합계·이번 달 상환·홈 화면·상환 연결에서는 빠져요.
           </p>
         )}
         {loan && (

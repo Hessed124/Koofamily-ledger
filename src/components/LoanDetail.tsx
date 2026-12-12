@@ -185,16 +185,19 @@ export function LoanDetail({
             {formatMan(s.paidPrincipal)} ({Math.round(s.progress * 100)}%)
           </strong>
         </div>
-        {!loan.payroll_deduction && s.nextDue && (
+        {s.nextDue && (
           <div className="metric">
             <span>
               다음 납부 {s.nextDue.date}
-              {s.nextDue.grace ? ' · 거치 (이자만)' : ''}
+              {s.nextDue.grace ? ' · 거치 (이자만)' : ' · 원리금'}
+              {loan.payroll_deduction ? ' · 월급에서 공제' : ''}
             </span>
-            <strong>
-              {s.nextDue.estimated ? '약 ' : ''}
-              {formatMan(s.nextDue.amount)}원
-            </strong>
+            {!loan.business && (
+              <strong>
+                {s.nextDue.estimated ? '약 ' : ''}
+                {formatMan(s.nextDue.amount)}원
+              </strong>
+            )}
           </div>
         )}
         {s.graceEnd && (

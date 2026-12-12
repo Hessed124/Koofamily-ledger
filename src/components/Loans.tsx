@@ -9,11 +9,12 @@ import { LoanForm } from './LoanForm';
 import { LoanDetail } from './LoanDetail';
 import { LinkRepaymentsCard } from './LinkRepayments';
 
-export function useLoanSummaries(): { loan: Loan; s: LoanStatus }[] {
+/** 대출별 현재 상태. 사업용 대출은 가계부 계산에서 빼고, 대출 탭에서만 includeBusiness 로 받는다 */
+export function useLoanSummaries(includeBusiness = false): { loan: Loan; s: LoanStatus }[] {
   const { loans, baseRates, overrides, prepayments, loanBalances, loanTx } = useLedger();
   return useMemo(
     () =>
-      loans.map((loan) => ({
+      loans.filter((loan) => includeBusiness || !loan.business).map((loan) => ({
         loan,
         s: loanStatus(
           loan,
@@ -24,7 +25,7 @@ export function useLoanSummaries(): { loan: Loan; s: LoanStatus }[] {
           overrides.filter((o) => o.loan_id === loan.id),
         ),
       })),
-    [loans, baseRates, overrides, prepayments, loanBalances, loanTx],
+    [loans, baseRates, overrides, prepayments, loanBalances, loanTx, includeBusiness],
   );
 }
 
@@ -55,7 +56,9 @@ export function looksLikeRepayment(t: Transaction, items: { loan: Loan; s: LoanS
 
 export function Loans() {
   const { loans, baseRates, transactions } = useLedger();
-  const items = useLoanSummaries();
+  const all = useLoanSummaries(true);
+  const items = all.filter((i) => !i.loan.business);
+  const bizItems = all.filter((i) => i.loan.business && !i.loan.closed);
   const [editing, setEditing] = useState<Loan | null | 'new'>(null);
   const [detail, setDetail] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -96,7 +99,7 @@ export function Loans() {
     }
   };
 
-  const detailItem = items.find((i) => i.loan.id === detail);
+  const detailItem = all.find((i) => i.loan.id === detail);
 
   return (
     <div className="screen">
@@ -107,7 +110,7 @@ export function Loans() {
         </button>
       </div>
 
-      {loans.length > 0 && (
+      {items.length > 0 && (
         <div className="dash-hero" style={{ paddingTop: 0 }}>
           <span className="dash-net-label">남은 대출 원금 · Balance</span>
           <h1 className="dash-net">
@@ -120,7 +123,7 @@ export function Loans() {
         </div>
       )}
 
-      {loans.length > 0 && (
+      {items.length > 0 && (
         <div className="dash-split">
           <div className="dash-split-cell">
             <span className="eyebrow">이번 달 상환{dueRest.length ? ' (예상 포함)' : ''}</span>
@@ -193,20 +196,58 @@ export function Loans() {
                 <span>
                   남은 원금 <b className="tabular">{s.balanceEstimated ? '약 ' : ''}{formatMan(s.balance)}</b> / {formatMan(loan.principal)}
                 </span>
-                {loan.payroll_deduction ? (
-                  <span className="muted">월급에서 공제</span>
-                ) : s.inGrace && s.graceEnd ? (
-                  <span className="muted">거치 중 · 원금 상환 {s.graceEnd.slice(0, 7).replace('-', '.')}부터</span>
+                {s.nextDue ? (
+                  <span className="muted">
+                    다음 {s.nextDue.date.slice(5).replace('-', '/')}
+                    {s.nextDue.grace ? ' · 거치(이자만)' : ''}
+                    {loan.payroll_deduction ? ' · 월급에서 공제' : (
+                      <>
+                        {' · '}
+                        <b className="tabular">{s.nextDue.estimated ? '약 ' : ''}{formatMan(s.nextDue.amount)}</b>
+                      </>
+                    )}
+                  </span>
                 ) : (
-                  s.nextDue && (
-                    <span className="muted">
-                      다음 {s.nextDue.date.slice(5).replace('-', '/')} · <b className="tabular">{s.nextDue.estimated ? '약 ' : ''}{formatMan(s.nextDue.amount)}</b>
-                    </span>
-                  )
+                  loan.payroll_deduction && <span className="muted">월급에서 공제</span>
                 )}
               </div>
             </button>
           ))}
+        </div>
+      )}
+
+      {bizItems.length > 0 && (
+        <div className="section" style={{ marginTop: 16 }}>
+          <div className="dash-section-title">
+            <h2 className="serif">사업용 대출</h2>
+            <span className="muted small">납부일만 · 사업 장부에서 관리</span>
+          </div>
+          <div className="list">
+            {[...bizItems]
+              .sort((a, b) => (a.s.nextDue?.date ?? '9999').localeCompare(b.s.nextDue?.date ?? '9999'))
+              .map(({ loan, s }) => (
+                <button key={loan.id} className="list-item" onClick={() => setDetail(loan.id)} style={{ textAlign: 'left' }}>
+                  <div className="item-main">
+                    <div className="item-title">{loan.name}</div>
+                    <div className="item-meta">
+                      {loan.lender ?? ''} · {s.currentRate.toFixed(2)}%
+                      {loan.pay_interval_months > 1 ? ` · ${loan.pay_interval_months}개월마다` : ''}
+                      {s.inGrace && s.graceEnd ? ` · 원금 상환 ${s.graceEnd.slice(0, 7).replace('-', '.')}부터` : ''}
+                    </div>
+                  </div>
+                  <div className="item-amount" style={{ textAlign: 'right' }}>
+                    {s.nextDue ? (
+                      <>
+                        <div className="tabular">{s.nextDue.date.slice(5).replace('-', '/')}</div>
+                        <div className="muted small">{s.nextDue.grace ? '거치(이자만)' : '원리금'}</div>
+                      </>
+                    ) : (
+                      <span className="muted small">{loan.start_date > localYmd(new Date().toISOString()) ? `${loan.start_date} 시작` : '-'}</span>
+                    )}
+                  </div>
+                </button>
+              ))}
+          </div>
         </div>
       )}
 
