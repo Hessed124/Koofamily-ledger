@@ -161,7 +161,7 @@ export function balanceAt(
 
   if (!anchor) {
     // 실제 잔액을 아직 안 적었다 → 상환 기록이 있으면 원금에서 빼고, 없으면 스케줄 추정
-    const paid = payments.filter((t) => t.loan_id === loan.id && t.occurred_at.slice(0, 10) <= date).reduce((a, t) => a + (t.principal_part ?? 0), 0);
+    const paid = payments.filter((t) => t.loan_id === loan.id && localYmd(t.occurred_at) <= date).reduce((a, t) => a + (t.principal_part ?? 0), 0);
     if (loan.payroll_deduction || paid === 0) {
       const s = sched && date === ymd(new Date()) ? sched : buildSchedule(loan, [], [], prepayments.filter((p) => p.loan_id === loan.id), date);
       const est = date < loan.start_date ? loan.principal : s.balance;
@@ -196,7 +196,7 @@ export function balanceAt(
     };
   }
 
-  const after = payments.filter((t) => t.loan_id === loan.id && t.occurred_at.slice(0, 10) > anchor.as_of && t.occurred_at.slice(0, 10) <= date);
+  const after = payments.filter((t) => t.loan_id === loan.id && localYmd(t.occurred_at) > anchor.as_of && localYmd(t.occurred_at) <= date);
   const paid = after.reduce((a, t) => a + (t.principal_part ?? 0), 0);
   return {
     balance: Math.max(0, anchor.balance - paid - prepaid),
@@ -213,7 +213,7 @@ export function balanceAt(
 export function estimateSplit(loan: Loan, st: LoanStatus, amount: number, date: string): { principal: number; interest: number } {
   const graceEnd = st.graceEnd;
   if ((graceEnd && date < graceEnd) || loan.method === 'bullet') return { principal: 0, interest: amount };
-  const prev = st.payments.find((t) => t.occurred_at.slice(0, 10) < date) ?? null;
+  const prev = st.payments.find((t) => localYmd(t.occurred_at) < date) ?? null;
   const prevDate = periodStartFor(loan, date, prev);
   const interest = Math.min(amount, Math.max(0, Math.round((st.balance * st.currentRate) / 100 * Math.max(1, days(prevDate, date)) / 365)));
   return { principal: amount - interest, interest };
@@ -225,6 +225,11 @@ export function estimateSplit(loan: Loan, st: LoanStatus, amount: number, date: 
  */
 function periodStartFor(loan: Loan, date: string, prev: Transaction | null): string {
   const oneBack = addMonths(date, -loan.pay_interval_months);
-  const p = prev ? prev.occurred_at.slice(0, 10) : null;
+  const p = prev ? localYmd(prev.occurred_at) : null;
   return p && p > oneBack ? p : oneBack;
+}
+
+/** 거래 시각(UTC ISO)을 한국 시간 날짜(YYYY-MM-DD)로. 새벽 출금이 전날로 잡히지 않게 */
+export function localYmd(iso: string): string {
+  return ymd(new Date(iso));
 }

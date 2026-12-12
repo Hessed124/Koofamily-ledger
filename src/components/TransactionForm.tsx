@@ -2,7 +2,7 @@ import { FormEvent, KeyboardEvent, useMemo, useState } from 'react';
 import { EyeOff, Undo2, X } from 'lucide-react';
 import { addRefund, deleteTransaction, learnMerchant, recordRepayment, saveTransaction, useLedger } from '../data';
 import { useLoanSummaries } from './Loans';
-import { estimateSplit } from '../lib/loanStatus';
+import { estimateSplit, localYmd } from '../lib/loanStatus';
 import {
   BUSINESS_EXPENSE,
   BUSINESS_INCOME,
@@ -344,7 +344,7 @@ export function TransactionForm({ tx, onClose, preset }: { tx: Transaction | nul
               <option value="">연결 안 함</option>
               {refundCandidates.map((t) => (
                 <option key={t.id} value={t.id}>
-                  {t.occurred_at.slice(5, 10)} {t.merchant} {formatKRWBare(t.amount)}원
+                  {localYmd(t.occurred_at).slice(5)} {t.merchant} {formatKRWBare(t.amount)}원
                 </option>
               ))}
             </select>
@@ -536,7 +536,7 @@ export function TransactionForm({ tx, onClose, preset }: { tx: Transaction | nul
             </div>
             {refunds.map((r) => (
               <div key={r.id} className="cut-row" style={{ fontSize: 12.5 }}>
-                <span className="muted">{r.occurred_at.slice(0, 10)}</span>
+                <span className="muted">{localYmd(r.occurred_at)}</span>
                 <span className="cut-name">환불</span>
                 <b className="tabular">{formatKRWBare(r.amount)}</b>
               </div>

@@ -1586,3 +1586,10 @@ input, button, select, textarea {
   font-size: 20px; font-weight: 700; color: var(--pos); cursor: pointer; font-family: inherit;
 }
 .sign-btn.neg { color: var(--neg); background: var(--bg-elevated); }
+
+/* 연결 안 된 상환 */
+.link-card { display: flex; align-items: flex-start; gap: 10px; width: 100%; font: inherit; color: inherit; cursor: pointer; border: none; }
+.link-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.link-row.done { opacity: 0.65; }
+.link-row-top { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
+.link-row select { flex: 1; min-width: 0; }

@@ -12,7 +12,7 @@ import {
   useLedger,
 } from '../data';
 import { METHOD_LABEL, RATE_TYPE_LABEL, addMonths, quarterStart, ymd } from '../lib/loanSchedule';
-import { LoanStatus } from '../lib/loanStatus';
+import { LoanStatus, localYmd } from '../lib/loanStatus';
 import { Loan, Transaction } from '../types';
 import { formatKRWBare, formatMan } from '../utils';
 import { Modal } from './Modal';
@@ -109,7 +109,7 @@ export function LoanDetail({
     run(async () => {
       const p = Math.min(t.amount, Number(payP.replace(/[^0-9]/g, '')) || 0);
       await recordRepayment(household!.id, loan, {
-        date: t.occurred_at.slice(0, 10),
+        date: localYmd(t.occurred_at),
         principal: p,
         interest: t.amount - p,
         owner: t.owner_user_id,
@@ -124,7 +124,7 @@ export function LoanDetail({
     run(async () => {
       for (const p of pending) {
         await recordRepayment(household!.id, loan, {
-          date: p.t.occurred_at.slice(0, 10),
+          date: localYmd(p.t.occurred_at),
           principal: p.principal,
           interest: p.interest,
           owner: p.t.owner_user_id,
@@ -327,7 +327,7 @@ export function LoanDetail({
                 <div className="insight-body">
                   {pending
                     .slice(0, 3)
-                    .map((p) => `${p.t.occurred_at.slice(5, 10)} ${formatMan(p.t.amount)}원`)
+                    .map((p) => `${localYmd(p.t.occurred_at).slice(5)} ${formatMan(p.t.amount)}원`)
                     .join(', ')}
                   {pending.length > 3 ? ' 외' : ''}
                 </div>
@@ -340,7 +340,7 @@ export function LoanDetail({
           {paidTx.slice(0, 8).map((t) => (
             <div key={t.id}>
               <div className="cut-row" style={{ fontSize: 13, cursor: 'pointer' }} onClick={() => { setEditPay(editPay === t.id ? null : t.id); setPayP(String(t.principal_part ?? 0)); }}>
-                <span className="muted" style={{ width: 84 }}>{t.occurred_at.slice(0, 10)}</span>
+                <span className="muted" style={{ width: 84 }}>{localYmd(t.occurred_at)}</span>
                 <span className="cut-name">
                   원금 {formatMan(t.principal_part ?? 0)} · 이자 {formatMan(t.interest_part ?? 0)}
                 </span>

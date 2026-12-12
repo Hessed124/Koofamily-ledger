@@ -2,11 +2,12 @@ import { useMemo, useState } from 'react';
 import { Plus, RefreshCw, TrendingDown, TrendingUp } from 'lucide-react';
 import { refreshRates, useLedger } from '../data';
 import { BASE_INDEX_LABEL, METHOD_LABEL, RATE_TYPE_LABEL } from '../lib/loanSchedule';
-import { LoanStatus, estimateSplit, loanStatus } from '../lib/loanStatus';
+import { LoanStatus, estimateSplit, loanStatus, localYmd } from '../lib/loanStatus';
 import { Loan, Transaction } from '../types';
 import { formatKRWBare, formatMan, monthKey } from '../utils';
 import { LoanForm } from './LoanForm';
 import { LoanDetail } from './LoanDetail';
+import { LinkRepaymentsCard } from './LinkRepayments';
 
 export function useLoanSummaries(): { loan: Loan; s: LoanStatus }[] {
   const { loans, baseRates, overrides, prepayments, loanBalances, loanTx } = useLedger();
@@ -31,7 +32,7 @@ export function useLoanSummaries(): { loan: Loan; s: LoanStatus }[] {
 export function looksLikeRepayment(t: Transaction, items: { loan: Loan; s: LoanStatus }[]): { loan: Loan; principal: number; interest: number } | null {
   if (t.kind !== 'expense') return null;
   const text = `${t.merchant} ${t.minor ?? ''} ${t.raw ?? ''}`;
-  const d = t.occurred_at.slice(0, 10);
+  const d = localYmd(t.occurred_at);
   const day = Number(d.slice(8, 10));
   for (const { loan, s } of items) {
     if (loan.closed || loan.payroll_deduction) continue;
@@ -64,10 +65,10 @@ export function Loans() {
   const totalPrincipal = open.reduce((a, i) => a + i.loan.principal, 0);
   const month = monthKey();
   // 이번 달: 이미 낸 상환 기록 + 아직 안 낸 다음 납부(예상)
-  const paidThisMonth = open.flatMap((i) => i.s.payments.filter((t) => t.occurred_at.slice(0, 7) === month));
+  const paidThisMonth = open.flatMap((i) => i.s.payments.filter((t) => localYmd(t.occurred_at).slice(0, 7) === month));
   const dueRest = open
     .filter((i) => !i.loan.payroll_deduction && i.s.nextDue?.date.startsWith(month))
-    .filter((i) => !i.s.payments.some((t) => t.occurred_at.slice(0, 7) === month))
+    .filter((i) => !i.s.payments.some((t) => localYmd(t.occurred_at).slice(0, 7) === month))
     .map((i) => i.s.nextDue!);
   const dueP = paidThisMonth.reduce((a, t) => a + (t.principal_part ?? 0), 0) + dueRest.reduce((a, r) => a + r.principal, 0);
   const dueI = paidThisMonth.reduce((a, t) => a + (t.interest_part ?? 0), 0) + dueRest.reduce((a, r) => a + r.interest, 0);
@@ -138,6 +139,8 @@ export function Loans() {
           </div>
         </div>
       )}
+
+      <LinkRepaymentsCard items={items} />
 
       {pending.length > 0 && (
         <div className="insight tip" style={{ marginBottom: 14 }}>

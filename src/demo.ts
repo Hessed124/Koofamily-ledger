@@ -133,6 +133,10 @@ function build(): Transaction[] {
   if (orig) add(new Date(new Date(orig.occurred_at).getTime() + 86400_000), { kind: 'refund', amount: Math.round(orig.amount / 2 / 100) * 100, merchant: '쿠팡', major: orig.major, minor: orig.minor, owner_user_id: orig.owner_user_id, refund_of: orig.id });
   for (const [d, merchant, major, minor, amount] of [[14, '제주항공', '여가·여행', '여행', 320_000], [15, '제주 펜션', '여가·여행', '숙박', 450_000], [15, '흑돼지 식당', '식비', '외식', 96_000], [16, '렌터카', '교통', null, 120_000]] as [number, string, string, string | null, number][])
     add(new Date(y, mm - 1, d, 12, 0), { amount, merchant, major, minor, owner_user_id: B, tags: ['제주여행'] });
+  // 대출 출금 알림이 '대출상환'으로만 들어오고 어느 대출인지 모르는 내역
+  if (now.getDate() >= 5)
+    add(new Date(y, mm, 5, 6, 30), { kind: 'repayment', amount: 236_000, merchant: '기업은행 대출이자', major: '대출상환', owner_user_id: A, method: '기업은행', fixed: true });
+  add(new Date(y, mm - 1, 28, 6, 30), { kind: 'repayment', amount: 412_000, merchant: '대출 원리금 출금', major: '대출상환', owner_user_id: B, method: '국민은행', fixed: true });
   // 카드값 출금 알림 (이체)
   add(new Date(y, mm, 14, 7, 0), { kind: 'transfer', amount: 1_420_000, merchant: '신한카드결제대금', major: '카드대금', owner_user_id: B, method: '신한은행' });
   return out.sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
