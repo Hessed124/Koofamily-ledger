@@ -26,6 +26,8 @@ export function LoanForm({ loan, onClose }: { loan: Loan | null; onClose: () => 
   const [baseIndex, setBaseIndex] = useState<BaseIndex>(loan?.base_index ?? 'cofix_new');
   const [spread, setSpread] = useState(loan?.spread != null ? String(loan.spread) : '');
   const [resetMonths, setResetMonths] = useState(loan?.reset_months ?? 6);
+  const [baseFloor, setBaseFloor] = useState(loan?.base_floor != null ? String(loan.base_floor) : '');
+  const [payroll, setPayroll] = useState(loan?.payroll_deduction ?? false);
   const [closed, setClosed] = useState(loan?.closed ?? false);
   const [memo, setMemo] = useState(loan?.memo ?? '');
   const [busy, setBusy] = useState(false);
@@ -53,11 +55,13 @@ export function LoanForm({ loan, onClose }: { loan: Loan | null; onClose: () => 
       fixed_months: rateType === 'mixed' ? Math.round(num(fixedYears) * 12) : null,
       base_index: rateType === 'fixed' ? null : baseIndex,
       spread: rateType === 'fixed' ? null : spread ? num(spread) : 0,
-      reset_months: rateType === 'fixed' ? null : resetMonths,
+      reset_months: rateType === 'fixed' ? null : baseIndex === 'pubfund' ? 3 : resetMonths,
+      base_floor: rateType !== 'fixed' && baseIndex !== 'manual' && baseFloor ? num(baseFloor) : null,
+      payroll_deduction: payroll,
       closed,
       memo: memo.trim() || null,
     };
-  }, [principal, termYears, startDate, loan, household, owner, name, lender, graceMonths, method, interval, payDay, rateType, fixedRate, fixedYears, baseIndex, spread, resetMonths, closed, memo]);
+  }, [principal, termYears, startDate, loan, household, owner, name, lender, graceMonths, method, interval, payDay, rateType, fixedRate, fixedYears, baseIndex, spread, resetMonths, baseFloor, payroll, closed, memo]);
 
   const preview = useMemo(() => (draft ? buildSchedule(draft, baseRates, [], []) : null), [draft, baseRates]);
   const latestBase = baseRates
@@ -200,7 +204,14 @@ export function LoanForm({ loan, onClose }: { loan: Loan | null; onClose: () => 
         {rateType !== 'fixed' && (
           <div className="loan-variable-box">
             <div className="field-label">{rateType === 'mixed' ? '고정 기간 이후 ' : ''}변동금리 기준</div>
-            <select value={baseIndex} onChange={(e) => setBaseIndex(e.target.value as BaseIndex)}>
+            <select
+              value={baseIndex}
+              onChange={(e) => {
+                const v = e.target.value as BaseIndex;
+                setBaseIndex(v);
+                if (v === 'pubfund' && !baseFloor) setBaseFloor('2.25');
+              }}
+            >
               {(Object.keys(BASE_INDEX_LABEL) as BaseIndex[]).map((k) => (
                 <option key={k} value={k}>
                   {BASE_INDEX_LABEL[k]}
@@ -224,6 +235,12 @@ export function LoanForm({ loan, onClose }: { loan: Loan | null; onClose: () => 
                   <input inputMode="decimal" value={fixedRate} onChange={(e) => setFixedRate(e.target.value)} placeholder="예: 4.85" />
                 </label>
               )}
+              {baseIndex === 'pubfund' ? (
+                <label>
+                  기준금리 하한 (연 %)
+                  <input inputMode="decimal" value={baseFloor} onChange={(e) => setBaseFloor(e.target.value)} placeholder="예: 2.25" />
+                </label>
+              ) : (
               <label>
                 변동 주기
                 <select value={resetMonths} onChange={(e) => setResetMonths(Number(e.target.value))}>
@@ -234,9 +251,12 @@ export function LoanForm({ loan, onClose }: { loan: Loan | null; onClose: () => 
                   ))}
                 </select>
               </label>
+              )}
             </div>
             <p className="muted small" style={{ margin: 0 }}>
-              {baseIndex === 'manual'
+              {baseIndex === 'pubfund'
+                ? '재정경제부가 분기마다 고시하는 금리를 따라 1/1·4/1·7/1·10/1에 바뀌어요. 우대는 가산금리 칸에 마이너스로 넣어요 (예: 관광기금 1.25%p 우대 → -1.25, 기준금리 하한 2.25%).'
+                : baseIndex === 'manual'
                 ? '기준금리를 자동으로 따라가지 않아요. 은행에서 금리 변경 안내가 오면 대출 상세에서 새 금리를 입력해 주세요.'
                 : '가산금리는 약정서의 "가산금리 − 우대금리"예요. 변동 주기가 돌아오는 날, 그때 최신 기준금리 + 가산금리로 자동 재계산돼요.'}
             </p>
@@ -253,6 +273,15 @@ export function LoanForm({ loan, onClose }: { loan: Loan | null; onClose: () => 
           메모
           <input value={memo} onChange={(e) => setMemo(e.target.value)} placeholder="예: 중도상환수수료 3년 1.2%" />
         </label>
+        <label className="checkbox-row">
+          <input type="checkbox" checked={payroll} onChange={(e) => setPayroll(e.target.checked)} />
+          월급에서 먼저 공제돼요 (통장에서 따로 안 나감)
+        </label>
+        {payroll && (
+          <p className="muted small" style={{ margin: '-6px 0 0' }}>
+            사학연금·공무원연금 대여처럼 급여에서 원리금이 빠지고 들어오는 대출이에요. 월급이 이미 공제 후 금액으로 들어오니 지출·상환으로 따로 잡지 않고, 다가오는 결제에서도 빠져요. 잔액과 이자는 계속 계산돼요.
+          </p>
+        )}
         {loan && (
           <label className="checkbox-row">
             <input type="checkbox" checked={closed} onChange={(e) => setClosed(e.target.checked)} />

@@ -56,7 +56,7 @@ export function Loans() {
   const totalBalance = open.reduce((a, i) => a + i.s.balance, 0);
   const totalPrincipal = open.reduce((a, i) => a + i.loan.principal, 0);
   const month = monthKey();
-  const due = open.flatMap((i) => i.s.rows.filter((r) => r.date.startsWith(month)));
+  const due = open.filter((i) => !i.loan.payroll_deduction).flatMap((i) => i.s.rows.filter((r) => r.date.startsWith(month)));
   const dueP = due.reduce((a, r) => a + r.principal, 0);
   const dueI = due.reduce((a, r) => a + r.interest, 0);
   const avgRate = totalBalance ? open.reduce((a, i) => a + i.s.currentRate * i.s.balance, 0) / totalBalance : 0;
@@ -69,7 +69,7 @@ export function Loans() {
 
   const pending = transactions
     .filter((t) => t.kind === 'expense' && !t.business)
-    .map((t) => ({ t, m: looksLikeRepayment(t, open) }))
+    .map((t) => ({ t, m: looksLikeRepayment(t, open.filter((i) => !i.loan.payroll_deduction)) }))
     .filter((x) => x.m);
 
   const doRefresh = async () => {
@@ -153,6 +153,7 @@ export function Loans() {
                   <div className="item-title">
                     {loan.name}
                     {loan.closed && <span className="badge">완납</span>}
+                    {loan.payroll_deduction && <span className="badge">급여 공제</span>}
                   </div>
                   <div className="item-meta">
                     {loan.lender ?? ''} · {RATE_TYPE_LABEL[loan.rate_type]} · {METHOD_LABEL[loan.method]}
@@ -199,6 +200,7 @@ export function Loans() {
           ['cd91', cd],
           ['cofix_balance', latest('cofix_balance')],
           ['cofix_new_balance', latest('cofix_new_balance')],
+          ['pubfund', latest('pubfund')],
         ].map(([code, r]) =>
           r && typeof r !== 'string' ? (
             <div key={code as string} className="cut-row">
@@ -211,7 +213,7 @@ export function Loans() {
           ) : null,
         )}
         <p className="muted small">
-          COFIX는 매월 15일경(은행연합회), CD는 영업일마다(한국은행) 자동으로 들어와요. 변동금리 대출은 <b>변동 주기가 돌아오는 날</b>의 최신 기준금리 + 가산금리로 다시 계산돼요.
+          COFIX는 매월 15일경(은행연합회), CD는 영업일마다(한국은행) 자동으로 들어와요. 공자기금 금리는 분기마다 재정경제부 공지를 보고 대출 상세에서 넣어요. 변동금리 대출은 <b>변동 주기가 돌아오는 날</b>의 최신 기준금리 + 가산금리로 다시 계산돼요.
         </p>
       </div>
 

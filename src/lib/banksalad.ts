@@ -220,6 +220,14 @@ export async function parseBanksaladFile(
         blocked: isPrivate && ownerId !== ctx.myId,
       });
     }
+    // 같은 분·같은 금액·같은 가게가 한 파일에 두 번 있으면(진짜 두 번 결제) 둘째부터 번호를 붙인다.
+    // 같은 파일을 다시 가져와도 번호가 같아서 중복으로 걸러진다.
+    const seenKey = new Map<string, number>();
+    for (const row of out) {
+      const n = (seenKey.get(row.dedupe_key) ?? 0) + 1;
+      seenKey.set(row.dedupe_key, n);
+      if (n > 1) row.dedupe_key += `#${n}`;
+    }
     return out;
   }
   throw new Error('뱅크샐러드 가계부 내역 시트를 찾지 못했어요. (날짜·금액 열이 있는 시트가 필요해요)');

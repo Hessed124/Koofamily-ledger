@@ -207,6 +207,18 @@ const loans: Loan[] = [
     pay_interval_months: 3, pay_day: 0, rate_type: 'fixed', fixed_rate: 4.1, fixed_months: null,
     base_index: null, spread: null, reset_months: null, closed: false, memo: null,
   },
+  {
+    id: 'loan-3', household_id: HID, owner_user_id: A, name: '관광기금 운영자금', lender: '기업은행',
+    principal: 100_000_000, start_date: '2025-08-20', term_months: 60, grace_months: 24, method: 'equal_principal',
+    pay_interval_months: 3, pay_day: 20, rate_type: 'variable', fixed_rate: null, fixed_months: null,
+    base_index: 'pubfund', spread: -1.25, base_floor: 2.25, reset_months: 3, closed: false, memo: '중소기업 1.25%p 우대',
+  },
+  {
+    id: 'loan-4', household_id: HID, owner_user_id: B, name: '사학연금 든든대여', lender: '사학연금공단',
+    principal: 30_000_000, start_date: '2025-03-25', term_months: 60, grace_months: 0, method: 'equal_payment',
+    pay_interval_months: 1, pay_day: 25, rate_type: 'fixed', fixed_rate: 3.2, fixed_months: null,
+    base_index: null, spread: null, reset_months: null, payroll_deduction: true, closed: false, memo: null,
+  },
 ];
 
 const baseRates: BaseRate[] = [
@@ -215,6 +227,8 @@ const baseRates: BaseRate[] = [
   ['2025-12-15', 2.89], ['2026-03-16', 2.82], ['2026-06-15', 2.90], ['2026-09-15', 3.18],
   ['2026-11-16', 3.62],
 ].map(([d, r]) => ({ index_code: 'cofix_new', effective_date: d as string, ref_period: null, rate: r as number }));
+for (const [d, r] of [['2025-07-01', 2.53], ['2025-10-01', 2.6], ['2026-01-01', 2.96], ['2026-04-01', 3.39], ['2026-07-01', 3.8], ['2026-10-01', 4.08]] as [string, number][])
+  baseRates.push({ index_code: 'pubfund', effective_date: d, ref_period: null, rate: r });
 
 const budgets: Budget[] = [
   { household_id: HID, major: '식비', monthly_amount: 900_000 },

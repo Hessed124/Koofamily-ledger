@@ -404,6 +404,12 @@ export async function recordRepayment(
 }
 
 /** 기준금리 지금 새로고침 (rates-sync 함수 호출) */
+/** 공자기금 융자계정 변동금리 새 분기 값 입력 (재정경제부 분기 공지 보고) */
+export async function addPubfundRate(quarterStart: string, rate: number) {
+  const { error } = await supabase.rpc('add_pubfund_rate', { p_quarter_start: quarterStart, p_rate: rate });
+  if (error) throw error;
+}
+
 export async function refreshRates() {
   const { error } = await supabase.functions.invoke('rates-sync', { body: {} });
   if (error) throw error;
