@@ -100,7 +100,7 @@ export function Login() {
                   className="btn primary block"
                   disabled={loading}
                 >
-                  {loading ? '보내는 중…' : '인증 코드 받기 →'}
+                  {loading ? '보내는 중…' : '로그인 메일 받기 →'}
                 </button>
               </form>
             </div>
@@ -137,13 +137,29 @@ export function Login() {
             </button>
 
             <h1 className="login-headline">
-              <em>받은 코드</em>를<br />
-              입력해 주세요.
+              <em>메일함</em>을<br />
+              확인해 주세요.
             </h1>
             <p className="login-tagline">
               <strong style={{ color: 'var(--ink)' }}>{email}</strong>
               <br />
-              위 주소로 6~8자리 인증 코드를 보냈어요.
+              위 주소로 로그인 메일을 보냈어요.
+            </p>
+
+            <div className="login-card">
+              <ol className="guide-steps" style={{ margin: 0 }}>
+                <li>
+                  메일 제목 <b>Your sign-in link</b> (보낸 사람 Supabase)를 열어요.
+                </li>
+                <li>
+                  본문의 <b>Log In</b> 링크를 누르면 이 가계부가 열리면서 바로 로그인돼요.
+                </li>
+                <li className="muted">메일이 안 보이면 스팸함도 확인해 주세요. 링크는 1시간 동안 쓸 수 있어요.</li>
+              </ol>
+            </div>
+
+            <p className="muted small" style={{ margin: 0 }}>
+              메일에 숫자 인증 코드가 적혀 있다면 아래에 입력해도 돼요.
             </p>
 
             <div className="login-card">
