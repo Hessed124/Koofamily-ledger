@@ -23,8 +23,13 @@ export function spendOf(list: Transaction[]): number {
 }
 
 export function TxRow({ t, onClick, refunded }: { t: Transaction; onClick?: () => void; refunded?: number }) {
-  const { members } = useLedger();
+  const { members, cards } = useLedger();
   const owner = members.find((m) => m.user_id === t.owner_user_id);
+  // 어느 카드·계좌로 나갔는지: 엑셀의 결제수단, 없으면 연결된 카드 이름
+  const via = t.method || cards.find((c) => c.id === t.card_id)?.name || '';
+  // 뱅크샐러드가 시각 없이 날짜만 준 내역(00:00:00)은 시각을 숨긴다
+  const time = new Date(t.occurred_at).getSeconds() === 0 && formatTime(t.occurred_at) === '00:00' ? '' : formatTime(t.occurred_at);
+  const tail = `${via ? ` | ${via}` : ''}${time ? ` · ${time}` : ''}`;
   const SrcIcon = t.recurring_id ? Repeat : SOURCE_ICON[t.source];
   const sign =
     t.kind === 'income' || t.kind === 'refund' ? '+' : t.kind === 'expense' || t.kind === 'repayment' ? '−' : '';
@@ -34,8 +39,8 @@ export function TxRow({ t, onClick, refunded }: { t: Transaction; onClick?: () =
     t.kind === 'repayment'
       ? `대출상환 · 원금 ${formatKRWBare(t.principal_part ?? 0)} · 이자 ${formatKRWBare(t.interest_part ?? 0)}`
       : t.kind === 'refund'
-        ? `환불 · ${t.major} · ${formatTime(t.occurred_at)}`
-        : `${t.major}${t.minor ? ` · ${t.minor}` : ''} · ${formatTime(t.occurred_at)}`;
+        ? `환불 · ${t.major}${tail}`
+        : `${t.major}${t.minor ? ` · ${t.minor}` : ''}${tail}`;
   return (
     <div className="list-item" onClick={onClick} style={{ cursor: onClick ? 'pointer' : undefined }}>
       <span className="cat-dot" style={{ background: dot }}>
